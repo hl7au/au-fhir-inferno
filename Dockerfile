@@ -11,11 +11,20 @@
 # ruby directive in Gemfile.common, the RUBY VERSION stanza in Gemfile.lock,
 # Gemfile.dev.lock and Gemfile.ci-build.lock, and ruby-version in the
 # build-and-release-package, ci-build-environment and quality-control workflows.
-ARG RUBY_VERSION=3.3.12
-# The slim images no longer ship any -dev packages (no libc6-dev or linux-libc-dev), and
-# the tag is rebuilt upstream whenever its Debian base is refreshed, so the base stage
-# needs no purge or apt-get upgrade of its own.
+ARG RUBY_VERSION=3.3.14
+# The slim images no longer ship any -dev packages (no libc6-dev or linux-libc-dev), so
+# the base stage needs no purge. The tag is pinned by version, not digest, so every build
+# picks up the upstream rebuild of its Debian base.
 FROM ruby:${RUBY_VERSION}-slim-trixie AS base
+
+# Upstream rebuilds the tag only when its Debian base image is refreshed, and Debian
+# security updates land in between: ruby:3.3.14-slim-trixie had three pending
+# (libzstd1, login.defs, passwd) four days after it was built. Applying them here, in the
+# stage both the build and runtime stages start from, keeps each image as current as the
+# day it was built. Only already-installed packages are upgraded; nothing new is added.
+RUN apt-get update -qq && \
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && \
+    rm -rf /var/lib/apt/lists/*
 
 ENV INSTALL_PATH=/opt/inferno/
 ENV APP_ENV=production

@@ -118,7 +118,10 @@ Runner and Ruby
   every kit uses the same Ruby as the aggregator image. Every Ruby pin in a repository moves
   together. As of 2026-11-20 both kits are on Ruby 3.3.12 (`ubuntu-latest` is ubuntu-26.04,
   which has no Ruby 3.3.6 build); the aggregator moved to `ruby:3.3.12-slim-trixie` in
-  hl7au/au-fhir-inferno#220.
+  hl7au/au-fhir-inferno#220, and to `ruby:3.3.14-slim-trixie` (the regexp and string
+  security release of 2026-11-18) in December 2026. The kits follow with their own Ruby
+  pin changes; until they do, their CI runs 3.3.12, which the generator's
+  `>= 3.3.6, < 3.4` range still allows.
 - Pinning `runs-on` to an older image is allowed only as a dated interim, with a comment
   naming the change that lifts it.
 - A kit's Dockerfile is a development image: it matches the aggregator's Ruby version, but

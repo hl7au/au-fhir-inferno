@@ -8,7 +8,7 @@
 
 source "https://rubygems.org"
 
-ruby '3.3.12'
+ruby '3.3.14'
 
 gem 'pg'
 
@@ -41,7 +41,6 @@ gem 'validation_test_kit', git: 'https://github.com/beda-software/validation-tes
 # as a conformance problem with the server under test rather than a broken kit.
 gem 'inferno_suite_generator', github: 'hl7au/inferno_suite_generator', ref: '9aff974c4f6f58a744ca4b750db61ffb1fbcd02d'
 
-gem 'sinatra'
 gem 'sidekiq-cron'
 
 # Pin connection_pool to the 2.x line. Sidekiq 7.x calls TimedStack#pop with a
