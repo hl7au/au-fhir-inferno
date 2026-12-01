@@ -43,8 +43,9 @@ add `preview` label
 
 - **Hostname:** `pr-<n>.preview.inferno.sparked-fhir.com`, covered by the
   `*.preview.inferno.sparked-fhir.com` wildcard TLS cert + gateway listener.
-- **Database:** an ephemeral in-namespace Postgres (Bitnami subchart), created and
-  destroyed with the environment. No connection to dev/prod RDS.
+- **Database:** an ephemeral in-namespace Postgres (the chart's own StatefulSet
+  `<release>-postgres`, official `postgres` 16 alpine image), created and destroyed
+  with the environment. No connection to dev/prod RDS.
 - **Updates:** push more commits to the PR and the preview rebuilds and redeploys
   automatically (the image is re-tagged for the new HEAD commit).
 

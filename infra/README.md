@@ -24,7 +24,7 @@ The infrastructure is divided into two main components:
 ┌─────────────────────────────────────────────────────────┐
 │              Helm Chart Deployment                       │
 │  - Inferno Application (inferno-helmd)                  │
-│  - PostgreSQL (Bitnami dependency)                      │
+│  - PostgreSQL (in-chart, previews and ci-build only)    │
 │  - HTTPRoutes on the shared Envoy Gateway               │
 └─────────────────────────────────────────────────────────┘
                           │
@@ -116,10 +116,9 @@ terraform output
 - **App Version**: 1.16.0
 
 ### Dependencies
-1. **PostgreSQL** (Bitnami)
-   - Version: 15.5.17
-   - Repository: https://charts.bitnami.com/bitnami
-   - Conditional: `postgresql.enabled`
+None. With `postgresql.enabled` (previews and ci-build), the chart renders its own
+Postgres StatefulSet and Services (`<release>-postgres`) from the official Docker
+library `postgres` image; dev and prod use RDS.
 
 Routing is not a chart dependency: the chart renders Gateway API `HTTPRoute`s
 (`templates/configs/inferno-httproute.yaml`) attached to the cluster's shared Envoy
