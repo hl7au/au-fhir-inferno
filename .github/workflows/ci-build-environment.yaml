@@ -83,7 +83,7 @@ jobs:
       - name: Set up Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: '3.3.12'
+          ruby-version: '3.3.14'
 
       - name: Move the kits to their ci-build heads
         run: |

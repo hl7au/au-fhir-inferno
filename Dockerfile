@@ -11,7 +11,7 @@
 # ruby directive in Gemfile.common, the RUBY VERSION stanza in Gemfile.lock,
 # Gemfile.dev.lock and Gemfile.ci-build.lock, and ruby-version in the
 # build-and-release-package, ci-build-environment and quality-control workflows.
-ARG RUBY_VERSION=3.3.12
+ARG RUBY_VERSION=3.3.14
 # The slim images no longer ship any -dev packages (no libc6-dev or linux-libc-dev), and
 # the tag is rebuilt upstream whenever its Debian base is refreshed, so the base stage
 # needs no purge or apt-get upgrade of its own.
