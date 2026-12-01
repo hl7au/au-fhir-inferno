@@ -129,11 +129,14 @@ Runner and Ruby
 - `inferno_suite_generator` at `9aff974c` is the first revision allowing Ruby beyond
   3.3.6. Its gemspec allows Ruby `>= 3.3.6, < 3.4` (so 3.4 is closed too) and pins
   `inferno_core` to exactly 1.4.4 (added in `c6d1a90a`, generator #50), so whatever adopts
-  it stays on inferno_core 1.4.4 until the generator relaxes that pin (issue
-  hl7au/inferno_suite_generator#68 asks for `~> 1.4, >= 1.4.1`). Both kits are on it; the
-  aggregator moved to it in hl7au/au-fhir-inferno#220. Check the
-  gemspec at whatever revision you adopt. Move a kit to a new revision by editing the git
-  revision and relocking, not by a broad `bundle update`, so no unrelated gem moves.
+  it stays on inferno_core 1.4.4. Both kits are on it. hl7au/inferno_suite_generator#72
+  relaxes that pin to `~> 1.4, >= 1.4.1` (issue #68), and the aggregator's released and
+  dev lockfiles take it with inferno_core 1.6.0. A kit's own gemspec can still cap
+  `inferno_core`: au-ps-inferno's master and ci-build branches require `~> 1.4.0` (the
+  released 1.0.1 gem does not), which holds the ci-build lockfile on 1.4.4 until it is
+  relaxed. Check the gemspec at whatever revision you adopt. Move a kit to a new revision
+  by editing the git revision and relocking, not by a broad `bundle update`, so no
+  unrelated gem moves.
 
 Specs each kit carries
 

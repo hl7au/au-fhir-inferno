@@ -8,13 +8,13 @@ GIT
 
 GIT
   remote: https://github.com/hl7au/inferno_suite_generator.git
-  revision: 9aff974c4f6f58a744ca4b750db61ffb1fbcd02d
-  ref: 9aff974c4f6f58a744ca4b750db61ffb1fbcd02d
+  revision: d13c1e7be2caf7578ecd2d66ad6345332994227b
+  ref: d13c1e7be2caf7578ecd2d66ad6345332994227b
   specs:
     inferno_suite_generator (0.1.0)
       deep_merge (~> 1.2, >= 1.2.2)
       fhirpath-rb (>= 0.1.7)
-      inferno_core (= 1.4.4)
+      inferno_core (~> 1.4, >= 1.4.1)
       jsonpath (~> 1.1, >= 1.1.5)
 
 GEM
@@ -226,7 +226,7 @@ GEM
       mutex_m
     i18n (1.15.2)
       concurrent-ruby (~> 1.0)
-    inferno_core (1.4.4)
+    inferno_core (1.6.0)
       activesupport (~> 7.2.3.1)
       base62-rb (= 0.3.1)
       blueprinter (= 0.25.2)
@@ -253,7 +253,7 @@ GEM
       pry-byebug
       puma (~> 8.0, >= 8.0.2)
       rake (~> 13.0)
-      roo (~> 2.10.1)
+      roo (~> 3.0.0)
       sequel (~> 5.42.0)
       sidekiq (~> 7.3.10)
       sqlite3 (~> 1.4)
@@ -426,9 +426,12 @@ GEM
       nokogiri
     rexml (3.4.4)
     rice (4.12.0)
-    roo (2.10.1)
+    roo (3.0.0)
+      base64 (~> 0.2)
+      csv (~> 3)
+      logger (~> 1)
       nokogiri (~> 1)
-      rubyzip (>= 1.3.0, < 3.0.0)
+      rubyzip (>= 3.0.0, < 4.0.0)
     rouge (4.7.0)
     rspec (3.13.2)
       rspec-core (~> 3.13.0)
@@ -444,7 +447,7 @@ GEM
       rspec-support (~> 3.13.0)
     rspec-support (3.13.7)
     ruby2_keywords (0.0.5)
-    rubyzip (2.4.1)
+    rubyzip (3.7.1)
     safe_yaml (1.0.5)
     sanitize (6.1.3)
       crass (~> 1.0.2)
@@ -545,7 +548,7 @@ DEPENDENCIES
   connection_pool (~> 2.5)
   database_cleaner-sequel (~> 1.8)
   factory_bot (~> 6.1)
-  inferno_core (~> 1.4.3)
+  inferno_core (>= 1.4.4, < 1.7)
   inferno_suite_generator!
   jekyll
   opentelemetry-exporter-otlp
