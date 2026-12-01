@@ -42,8 +42,9 @@ capacityType: "on-demand"
 #       value: on-demand
 #       effect: NoSchedule
 #
-# Those four are every workload this chart's own templates render. The optional
-# postgresql subchart (previews only) takes neither setting. Any workload added here later
+# Those four are every workload this chart renders except the optional in-namespace
+# Postgres (postgresql.enabled: previews and ci-build), which takes neither setting, as
+# the bitnami subchart it replaced did not. Any workload added here later
 # should take both or neither: a toleration without the capacityType pin makes a pod
 # eligible for on-demand nodes without holding it there, which is the exact drift the
 # taint exists to prevent.
@@ -390,16 +391,33 @@ warmer:
 postgresql:
   enabled: false # enable if not using rds from aws-impl
   externaldbhost: null # This can be overridden during chart deployment
-  # Bitnami purged versioned tags from docker.io/bitnami (mid-2025) and moved them
-  # to the bitnamilegacy archive, so the subchart's pinned default tag 404s. Point
-  # the in-namespace Postgres (preview envs only — dev/prod use RDS) at the archive.
-  # Stopgap: bitnamilegacy receives no updates and will eventually be removed; revisit
-  # by bumping/replacing the postgresql subchart.
+  # The in-namespace Postgres that enabled: true renders
+  # (templates/deployments/postgres.statefulset.yaml, previews and ci-build only; dev and
+  # prod use RDS). Official Docker library image, same major as the prod RDS instance
+  # (PostgreSQL 16), pinned by tag and digest.
+  #
+  # Alpine rather than debian because it scans cleaner. Trivy 0.74.0, linux/amd64,
+  # 2026-12-01: 16.16-alpine3.24 has 1 critical finding, 16.16-trixie 2 and
+  # 16.16-bookworm 4. The alpine one is in the Go stdlib of gosu, which the entrypoint
+  # only runs when started as root; this chart starts it as uid 70, so gosu never runs.
+  #
+  # This replaced the bitnami postgresql subchart, whose image had moved to the
+  # bitnamilegacy archive, which receives no updates (16.3.0-debian-12-r19 carried 15
+  # critical findings on 2026-12-01).
   image:
-    registry: docker.io
-    repository: bitnamilegacy/postgresql
+    repository: docker.io/library/postgres
+    tag: "16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d"
+  # Also the port the app connects to on RDS (POSTGRES_PORT), so it applies in every
+  # environment, not only where enabled is true.
   containerPorts:
     postgresql: 5432
+  # The data volume, one PVC per StatefulSet (data-<release>-postgres-0). Same size as
+  # the subchart's default; an empty storageClassName takes the cluster default
+  # (gp3-encrypted on sparkey). The PVC outlives a pod restart, so ci-build keeps its
+  # sessions across restarts; a preview's goes with its namespace.
+  persistence:
+    size: 8Gi
+    storageClassName: ""
   # Explicit resources replace the subchart's "nano" preset, whose 150m CPU limit kept an
   # idle Postgres CPU-throttled in about half its scheduling periods: each wake-up (the
   # pg_isready exec probes, background workers) bursts past 15ms per 100ms period. That
@@ -407,15 +425,14 @@ postgresql:
   # (2026-11-21) at about 0.01 cores of average use. No CPU limit, as for the validator
   # in values-ci-build.yaml; the request still reserves the share the scheduler counts.
   # Memory keeps the preset's figures (working set about 40Mi on 2026-11-21).
-  primary:
-    resources:
-      requests:
-        cpu: 100m
-        memory: 128Mi
-        ephemeral-storage: 50Mi
-      limits:
-        memory: 192Mi
-        ephemeral-storage: 2Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+      ephemeral-storage: 50Mi
+    limits:
+      memory: 192Mi
+      ephemeral-storage: 2Gi
   global:
     postgresql:
       auth:

@@ -60,17 +60,15 @@ autoscaling:
 
 # In-namespace Postgres rather than RDS. Sessions on this environment are short-lived by
 # design (a regeneration at the same IG version replaces the suite in place and can stop
-# earlier sessions rendering), so a managed database buys nothing here. The subchart's
-# PVC keeps sessions across pod restarts.
+# earlier sessions rendering), so a managed database buys nothing here. Its PVC keeps
+# sessions across pod restarts.
 externalSecrets:
   enabled: false
 
+# The chart renders no NetworkPolicy for Postgres. The namespace's policies live in
+# aehrc/sparked-argo (network-policies/), next to dev-inferno's and prod-inferno's, and
+# admit only inferno-app and inferno-worker to Postgres, selecting it by the
+# app.kubernetes.io/name: postgresql pod label.
 postgresql:
   enabled: true
   externaldbhost: ""
-  # The subchart ships an allow-all NetworkPolicy. The namespace's policies live in
-  # aehrc/sparked-argo (network-policies/), next to dev-inferno's and prod-inferno's, and
-  # admit only inferno-app and inferno-worker to Postgres.
-  primary:
-    networkPolicy:
-      enabled: false

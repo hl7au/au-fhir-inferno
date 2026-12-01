@@ -216,11 +216,61 @@
     },
     "postgresql": {
       "type": "object",
-      "description": "Values for the bundled bitnami postgresql subchart. Intentionally not constrained here: the subchart's own value tree is coalesced into this key, and it carries its own schema."
+      "description": "The in-namespace Postgres (templates/deployments/postgres.statefulset.yaml) for environments without RDS, plus the database port, name and credentials that the app reads in every environment.",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Render the in-namespace Postgres StatefulSet and Services. Previews and ci-build only; dev and prod use RDS."
+        },
+        "externaldbhost": {
+          "type": ["string", "null"],
+          "description": "Database host for the app. Empty or null means the in-namespace Postgres Service, <release>-postgres."
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "tag"],
+          "properties": {
+            "repository": { "type": "string" },
+            "tag": { "type": "string", "description": "Tag and digest, as <tag>@sha256:<digest>." }
+          }
+        },
+        "containerPorts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["postgresql"],
+          "properties": {
+            "postgresql": { "type": "integer" }
+          }
+        },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["size"],
+          "properties": {
+            "size": { "type": "string" },
+            "storageClassName": { "type": "string", "description": "Empty takes the cluster default StorageClass." }
+          }
+        },
+        "resources": {
+          "type": "object",
+          "description": "Container resources for the in-namespace Postgres."
+        },
+        "global": {
+          "type": "object",
+          "description": "postgresql.auth username, password and database. The key path is kept from the bitnami subchart this chart used to bundle, because values-dev.yaml and values-prod.yaml set the database name under it."
+        },
+        "primary": {
+          "type": "object",
+          "description": "Inert. Accepted only because the preview ApplicationSets in aehrc/sparked-argo still pass primary.networkPolicy.enabled: false, a setting of the bitnami subchart this chart no longer bundles. Remove once they stop passing it."
+        }
+      }
     },
     "global": {
       "type": "object",
-      "description": "Helm global values, shared with subcharts. Not constrained here."
+      "description": "Helm global values, which Helm always injects. Not constrained here."
     }
   }
 }

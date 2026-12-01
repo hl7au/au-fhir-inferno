@@ -1,0 +1,157 @@
+{{- if .Values.postgresql.enabled }}
+{{- /*
+In-namespace Postgres for the environments that do not use RDS (previews and
+ci-build). Official Docker library `postgres` image, pinned by tag and digest in
+values.yaml (postgresql.image).
+
+NAMED <release>-postgres, NOT <release>-postgresql. The earlier bitnami subchart owned
+a StatefulSet called <release>-postgresql whose selector and volumeClaimTemplates are
+immutable. Reusing that name with these labels would make every Argo CD sync of an
+existing environment fail on the immutable fields, so this is a new object and the old
+one is pruned. postgresql-configmap builds POSTGRES_HOST from the same name.
+
+Credentials come from the same postgresql-configmap and postgresql-secret the app
+reads, so the server and its clients cannot disagree.
+*/}}
+{{- $name := printf "%s-postgres" .Release.Name }}
+{{- $port := .Values.postgresql.containerPorts.postgresql | int }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: inferno-postgres
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}-hl
+  selector:
+    matchLabels:
+      app: inferno-postgres
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app: inferno-postgres
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        # Not part of the selector. Kept because the ci-build-inferno NetworkPolicies in
+        # aehrc/sparked-argo (network-policies/) select the database pod by this label.
+        app.kubernetes.io/name: postgresql
+    spec:
+      automountServiceAccountToken: false
+      # No capacityType pin and no tolerations, as with the subchart before it: Karpenter
+      # NodePool weighting places it (spot in practice).
+      securityContext:
+        # uid/gid 70 is the postgres user of the alpine variant (999 on the debian ones).
+        # Running as it directly means the entrypoint never needs root or gosu.
+        runAsUser: 70
+        runAsGroup: 70
+        runAsNonRoot: true
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: "{{ .Values.postgresql.image.repository }}:{{ .Values.postgresql.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                configMapKeyRef:
+                  name: postgresql-configmap
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: postgresql-secret
+                  key: POSTGRES_DB
+            # The server listens on PGPORT, and pg_isready reads it too.
+            - name: PGPORT
+              value: {{ $port | quote }}
+            # A subdirectory of the volume mount: initdb refuses a non-empty directory,
+            # and a fresh ext4 volume root holds lost+found.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: {{ $port }}
+          # Over TCP on purpose: during first-boot initialisation the entrypoint runs a
+          # temporary server on the Unix socket only, so the pod turns Ready only once the
+          # real server accepts network connections.
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - exec pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - exec pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          lifecycle:
+            # The kubelet stops containers with SIGTERM, which Postgres treats as a smart
+            # shutdown that waits for the app's pooled connections to close and so runs
+            # into the grace period. A fast shutdown rolls back open transactions and
+            # stops cleanly instead.
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "pg_ctl stop -D \"$PGDATA\" -m fast -w -t 25"]
+          resources:
+            {{- toYaml .Values.postgresql.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            # Writable paths under the read-only root filesystem: the Unix socket and
+            # lock file, temporary files, and POSIX shared memory for parallel queries.
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: dshm
+          emptyDir:
+            medium: Memory
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- with .Values.postgresql.persistence.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgresql.persistence.size }}
+{{- end }}

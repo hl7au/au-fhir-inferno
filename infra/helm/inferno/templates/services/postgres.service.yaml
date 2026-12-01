@@ -1,0 +1,44 @@
+{{- if .Values.postgresql.enabled }}
+{{- $name := printf "%s-postgres" .Release.Name }}
+{{- $port := .Values.postgresql.containerPorts.postgresql | int }}
+# The address the app connects to (POSTGRES_HOST in postgresql-configmap).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: inferno-postgres
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: postgres
+      port: {{ $port }}
+      targetPort: postgres
+      protocol: TCP
+  selector:
+    app: inferno-postgres
+    app.kubernetes.io/instance: {{ .Release.Name }}
+---
+# Governing headless Service the StatefulSet's serviceName requires.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-hl
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: inferno-postgres
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: postgres
+      port: {{ $port }}
+      targetPort: postgres
+      protocol: TCP
+  selector:
+    app: inferno-postgres
+    app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
