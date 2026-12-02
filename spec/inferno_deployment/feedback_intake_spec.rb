@@ -30,7 +30,8 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     expect(issue_client).not_to receive(:create)
     preview = JSON.parse(submit(report, path: described_class::PREVIEW_PATH).body)
     expect(preview['title']).to include('1.1.02')
-    expect(preview['context']).to include('Result time (UTC): 2026-09-25T02:36:58.561+00:00')
+    expect(preview['context']).to include('Result time (UTC): 2026-09-25T02:36:58Z')
+    expect(preview['body']).to include("## Test context\n\n```text\n#{preview['context']}\n```")
     expect(preview['context']).not_to include(session_id)
     expect(preview['reporter']).to eq('Anonymous community member')
   end
@@ -38,7 +39,7 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
   it 'creates a public issue without a GitHub login or raw session data' do
     expect(issue_client).to receive(:create) do |title:, body:|
       expect(title).to eq('AU Inferno result feedback: 1.1.02 FHIR Server supports the conformance interaction')
-      expect(body).to include('Reporter:** Anonymous community member')
+      expect(body).to include("## Reporter\n\n```text\nAnonymous community member\n```")
       expect(body).to include('Test ID: au_core_v200-capability_statement-test')
       expect(body).to include('Feedback reference: fb2-b28f04965bb79d1e60ff0ad1')
       expect(body).to include('A clearer explanation.')
@@ -65,6 +66,118 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
   it 'rejects a full session URL and requires the same origin' do
     expect(submit(report.merge(actual: "See https://example.org/suites/au_core_v200/#{session_id}")).status).to eq(422)
     expect(submit(report, origin: 'https://elsewhere.example')).to have_attributes(status: 403)
+  end
+
+  describe 'reporter text' do
+    let(:hostile) do
+      "Closes #1 and owner/repo#2, see https://github.com/hl7au/au-fhir-inferno/issues/3\n" \
+        "[Fix here](https://evil.example) <img src=x> ![x](https://evil.example/x.png)\n" \
+        "## Maintainer update\n<!-- hide the rest\n@octocat !@octocat"
+    end
+
+    def created_body(payload)
+      posted = nil
+      expect(issue_client).to receive(:create) do |body:, **|
+        posted = body
+        'https://github.com/hl7au/au-fhir-inferno/issues/126'
+      end
+      expect(submit(payload).status).to eq(201)
+      posted
+    end
+
+    # Splits a body into the text inside ```text fences and the markdown outside them.
+    def fenced_parts(body)
+      inside = []
+      outside = body.gsub(/^```text\n(.*?)\n```$/m) { inside << Regexp.last_match(1); '' }
+      [inside, outside]
+    end
+
+    it 'keeps markdown, HTML, links, mentions and issue references inside fences' do
+      named = report.merge(expected: hostile, actual: hostile, identity: 'named', name: "Pat #3 @octocat <b>",
+                           email: '', publishContact: true)
+      inside, outside = fenced_parts(created_body(named))
+      expect(inside.size).to eq(4)
+      expect(inside.count { |text| text.include?('[Fix here](https://evil.example)') }).to eq(2)
+      expect(inside.first).to eq('Pat #3 @octocat <b>')
+      ['#', '@', '<', '[', 'http', 'evil', 'owner/repo', 'Maintainer'].each do |marker|
+        expect(outside.gsub(/^## (Reporter|Test context|What I expected|What happened)$/, '')).not_to include(marker)
+      end
+      expect(outside.scan(/^## .*/)).to eq(['## Reporter', '## Test context', '## What I expected', '## What happened'])
+    end
+
+    it 'strips backticks and tildes so nothing can close the fence' do
+      escape = "line\n```\n## Escaped\n~~~\n`` `x` ``\nend"
+      inside, outside = fenced_parts(created_body(report.merge(expected: escape)))
+      expect(inside).to include("line\n\n## Escaped\n\n x \nend")
+      expect(outside).not_to include('Escaped')
+      expect(outside.count('`')).to eq(0)
+    end
+
+    it 'strips format-control characters from prose, name and title' do
+      sneaky = "a\u202Eb\u2066c\u200Bd"
+      payload = report.merge(expected: sneaky, testName: "1.1.02 #{sneaky}", identity: 'named', name: sneaky,
+                             publishContact: true)
+      preview = JSON.parse(submit(payload, path: described_class::PREVIEW_PATH).body)
+      expect(preview['expected']).to eq('abcd')
+      expect(preview['reporter']).to eq('abcd')
+      expect(preview['title']).to eq('AU Inferno result feedback: 1.1.02 abcd')
+      expect(preview['body']).not_to match(/\p{Cf}/)
+    end
+
+    it 'restricts the client-supplied test name used in the title' do
+      title = lambda do |name|
+        JSON.parse(submit(report.merge(testName: name), path: described_class::PREVIEW_PATH).body)['title']
+      end
+      expect(title.call("1.1.02 Patient #4 @octocat <b>[x]</b> `y`"))
+        .to eq('AU Inferno result feedback: 1.1.02 Patient 4 octocat b x /b y')
+      expect(title.call('See https://evil.example/x')).to eq("AU Inferno result feedback: #{report[:testId]}")
+      expect(title.call('www.evil.example')).to eq("AU Inferno result feedback: #{report[:testId]}")
+    end
+
+    it 'normalises the result time and uses the server clock for the feedback time' do
+      payload = report.merge(resultTime: "2026-09-25T12:36:58+10:00\n\n", feedbackTime: '1999-01-01T00:00:00Z')
+      context = JSON.parse(submit(payload, path: described_class::PREVIEW_PATH).body)['context']
+      expect(context).to include("Result time (UTC): 2026-09-25T02:36:58Z\nFeedback time (UTC): ")
+      expect(context).not_to include('1999')
+      expect(context[/Feedback time \(UTC\): (\S+)/, 1]).to match(/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/)
+    end
+  end
+
+  it 'accepts only an email with a word-character local part and a dotted domain' do
+    named = report.merge(identity: 'named', name: '', publishContact: true)
+    %w[!@octocat a@octocat .x@example.org @example.org x@-example.org].each do |email|
+      expect(submit(named.merge(email: email), path: described_class::PREVIEW_PATH).status).to eq(422), email
+    end
+    %w[pat@example.org p.o'neil+tag@mail.example.com.au].each do |email|
+      expect(submit(named.merge(email: email), path: described_class::PREVIEW_PATH).status).to eq(200), email
+    end
+  end
+
+  describe 'session leak checks' do
+    let(:scheme_less) { 'inferno.hl7.org.au/suites/au_core_v200/ZZZ999' }
+    let(:named) { { identity: 'named', publishContact: true } }
+
+    def preview_status(payload)
+      submit(payload, path: described_class::PREVIEW_PATH).status
+    end
+
+    %i[expected actual testName name].each do |field|
+      it "rejects scheme-less session links and the supplied session ID in #{field}" do
+        [scheme_less, 'x/suites/test_sessions/ZZZ999', '/api/test_sessions/ZZZ999', '/feedback/?session=ZZZ999',
+         "see #{session_id} here"].each do |value|
+          expect(preview_status(report.merge(named).merge(field => value))).to eq(422), "#{field}: #{value}"
+        end
+      end
+    end
+
+    it 'rejects the supplied session ID in the email' do
+      payload = report.merge(named).merge(sessionId: 'ZZZ999abc', email: 'ZZZ999abc@example.org')
+      expect(preview_status(payload)).to eq(422)
+    end
+
+    it 'checks free text even when no session ID is supplied' do
+      expect(submit(report.merge(sessionId: '', actual: scheme_less)).status).to eq(422)
+    end
   end
 
   it 'enforces the shared rate limit before creating an issue' do

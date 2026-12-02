@@ -16,7 +16,12 @@ module InfernoPlatformTemplate
     REFERENCE = /\A[A-Za-z0-9_-]{1,160}\z/
     VERSION = /\A[A-Za-z0-9_.-]{1,80}\z/
     OUTCOMES = %w[pass fail error skip omit cancel wait other].freeze
-    SESSION_URL = %r{https?://\S*/suites/(?:test_sessions/|[A-Za-z0-9_-]+/)[A-Za-z0-9_-]+}i
+    # A session link with or without a scheme or host: an Inferno UI path, an API path,
+    # or this form's own ?session= link.
+    SESSION_URL = %r{\bsuites/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+|\btest_sessions/[A-Za-z0-9_-]+|[?&]session=[A-Za-z0-9_-]+}i
+    # A word-character local part (so no "!@octocat" mention) and a dotted domain.
+    EMAIL = /\A\w[\w.%+'-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+\z/
+    TEST_NAME_UNSAFE = %r{[^\p{L}\p{N} .,:()'/_-]}
 
     def initialize(app, token: ENV['FEEDBACK_GITHUB_TOKEN'], issue_client: nil, limiter: nil)
       @app = app
@@ -39,11 +44,14 @@ module InfernoPlatformTemplate
 
       data = JSON.parse(raw)
       report = build_report(data)
-      return json(200, report.slice(:title, :context, :expected, :actual, :reporter)) if request.path == PREVIEW_PATH
+      if request.path == PREVIEW_PATH
+        return json(200, render(report).slice(:title, :context, :expected, :actual, :reporter, :body))
+      end
 
       return json(429, error: 'Too many reports just now. Please try again later.') unless @limiter.allow?(request.ip)
 
-      url = @issue_client.create(title: report[:title], body: report[:body])
+      issue = render(report)
+      url = @issue_client.create(title: issue[:title], body: issue[:body])
       json(201, url: url)
     rescue JSON::ParserError, InvalidReport => e
       json(422, error: e.is_a?(InvalidReport) ? e.message : 'The report could not be read.')
@@ -77,12 +85,8 @@ module InfernoPlatformTemplate
       expected = prose(data['expected'])
       actual = prose(data['actual'])
       raise InvalidReport, 'Describe what you expected and what happened.' if expected.empty? || actual.empty?
-      raise InvalidReport, 'Remove the full session URL before submitting.' if [expected, actual].any? { |v| v.match?(SESSION_URL) }
 
       session_id = reference(data['sessionId'], optional: true)
-      if session_id && [expected, actual].any? { |v| v.include?(session_id) }
-        raise InvalidReport, 'Remove the session ID before submitting.'
-      end
       suite_id = reference(data['suiteId'], optional: kind == 'general')
       test_id = reference(data['testId'], optional: kind == 'general')
       outcome = data['outcome'].to_s
@@ -93,49 +97,71 @@ module InfernoPlatformTemplate
       identity = data['identity']
       raise InvalidReport, 'Choose how your report will be attributed.' unless %w[anonymous named].include?(identity)
       name = plain(data['name'], 100)
-      email = plain(data['email'], 254, neutralize_mentions: false)
+      email = plain(data['email'], 254)
       if identity == 'named'
         raise InvalidReport, 'Enter a name or contact email.' if name.empty? && email.empty?
         raise InvalidReport, 'Confirm that your contact details will be public.' unless data['publishContact'] == true
-        raise InvalidReport, 'Enter a valid contact email.' if !email.empty? && !email.match?(URI::MailTo::EMAIL_REGEXP)
+        raise InvalidReport, 'Enter a valid contact email.' if !email.empty? && !email.match?(EMAIL)
       else
         name = ''
         email = ''
       end
+      test_name = kind == 'result' ? test_name(data['testName']) : ''
 
+      # Every free-text field that reaches the public issue, as it will be published.
+      [expected, actual, name, email, test_name].each do |text|
+        raise InvalidReport, 'Remove the session URL before submitting.' if text.match?(SESSION_URL)
+        raise InvalidReport, 'Remove the session ID before submitting.' if session_id && text.include?(session_id)
+      end
+
+      {
+        kind: kind, session_id: session_id, suite_id: suite_id, test_id: test_id, outcome: outcome,
+        test_name: test_name, expected: expected, actual: actual,
+        kit_version: version(data['kitVersion']), suite_version: version(data['suiteVersion']),
+        result_time: timestamp(data['resultTime']),
+        reporter: identity == 'anonymous' ? 'Anonymous community member' :
+          [name, (email.empty? ? nil : "Contact email (public): #{email}")].compact.join("\n")
+      }
+    end
+
+    # Turns a validated report into the public issue. Every piece of reporter text is
+    # inside a fenced text block, where GitHub renders no markdown, HTML, links,
+    # mentions or issue references, and creates no cross-reference backlinks.
+    def render(report)
+      result = report[:kind] == 'result'
+      suite_id = report[:suite_id]
       kit = suite_id.to_s.start_with?('au_core_') ? 'AU Core Test Kit' :
         (suite_id.to_s.start_with?('au_ps_') ? 'AU PS Test Kit' : 'Not specified')
-      test_name = plain(data['testName'], 150)
-      kit_version = version(data['kitVersion'])
-      suite_version = version(data['suiteVersion'])
-      result_time = timestamp(data['resultTime'])
-      feedback_time = timestamp(data['feedbackTime'])
-      raise InvalidReport, 'The feedback time is invalid. Reload the form and try again.' unless feedback_time
-      title = kind == 'result' ? "AU Inferno result feedback: #{(test_name.empty? ? test_id : test_name)[0, 120]}" :
+      test_name = report[:test_name]
+      title = result ? "AU Inferno result feedback: #{(test_name.empty? ? report[:test_id] : test_name)[0, 120]}" :
         'AU Inferno general feedback'
       context = [
         "Test kit: #{kit}",
-        "Test kit version: #{kit_version || 'Not available'}",
+        "Test kit version: #{report[:kit_version] || 'Not available'}",
         "Suite ID: #{suite_id || 'Not specified'}",
-        "Suite version: #{suite_version || 'Not available'}",
-        "Test: #{kind == 'result' ? (test_name.empty? ? 'Not available' : test_name) : 'Not applicable'}",
-        "Test ID: #{kind == 'result' ? test_id : 'Not applicable'}",
-        "Outcome: #{kind == 'result' ? outcome : 'Not applicable'}",
-        "Result time (UTC): #{kind == 'result' ? (result_time || 'Not available') : 'Not applicable'}",
-        "Feedback time (UTC): #{feedback_time}",
-        "Feedback reference: #{FeedbackReference.for(session_id) || 'Not available'}"
-      ]
-      reporter = identity == 'anonymous' ? 'Anonymous community member' :
-        [name, (email.empty? ? nil : "Contact email (public): #{email}")].compact.join("\n")
+        "Suite version: #{report[:suite_version] || 'Not available'}",
+        "Test: #{result ? (test_name.empty? ? 'Not available' : test_name) : 'Not applicable'}",
+        "Test ID: #{result ? report[:test_id] : 'Not applicable'}",
+        "Outcome: #{result ? report[:outcome] : 'Not applicable'}",
+        "Result time (UTC): #{result ? (report[:result_time] || 'Not available') : 'Not applicable'}",
+        "Feedback time (UTC): #{Time.now.utc.iso8601}",
+        "Feedback reference: #{FeedbackReference.for(report[:session_id]) || 'Not available'}"
+      ].join("\n")
       body = [
         '> Submitted through the AU Inferno feedback form. Reporter text has not been independently verified.',
-        "**Feedback type:** #{kind == 'result' ? 'Problem with a test result' : 'General feedback'}",
-        "**Reporter:** #{reporter}",
-        "## Test context\n\n```text\n#{context.join("\n")}\n```",
-        "## What I expected\n\n#{expected}",
-        "## What happened\n\n#{actual}"
+        "**Feedback type:** #{result ? 'Problem with a test result' : 'General feedback'}",
+        "## Reporter\n\n#{fenced(report[:reporter])}",
+        "## Test context\n\n#{fenced(context)}",
+        "## What I expected\n\n#{fenced(report[:expected])}",
+        "## What happened\n\n#{fenced(report[:actual])}"
       ].join("\n\n")
-      { title: title, body: body, context: context.join("\n"), expected: expected, actual: actual, reporter: reporter }
+      report.slice(:expected, :actual, :reporter).merge(title: title, context: context, body: body)
+    end
+
+    # Callers strip backticks and tildes from the text first, so no line inside can
+    # close the fence.
+    def fenced(text)
+      "```text\n#{text}\n```"
     end
 
     def reference(value, optional: false)
@@ -149,29 +175,44 @@ module InfernoPlatformTemplate
       value.is_a?(String) && value.match?(VERSION) ? value : nil
     end
 
+    # Normalised, so the client cannot smuggle whitespace or blank lines into the
+    # context block (Time.iso8601 tolerates surrounding whitespace).
     def timestamp(value)
-      return nil if value.to_s.empty?
-      return nil unless value.is_a?(String) && value.length <= 50
+      return nil unless value.is_a?(String) && !value.empty? && value.length <= 50
 
-      Time.iso8601(value)
-      value
+      Time.iso8601(value).utc.iso8601
     rescue ArgumentError
       nil
     end
 
-    def plain(value, max, neutralize_mentions: true)
+    # The test name comes from the client, so the title takes only a conservative
+    # character set: never #, @, <, >, [, ], backticks or a URL.
+    def test_name(value)
+      return '' unless value.is_a?(String)
+      raise InvalidReport, 'A report field is too long.' if value.length > 150
+
+      name = fence_safe(value).gsub(TEST_NAME_UNSAFE, ' ').squeeze(' ').strip
+      name.match?(%r{://|www\.}i) ? '' : name
+    end
+
+    def plain(value, max)
       return '' unless value.is_a?(String)
       raise InvalidReport, 'A report field is too long.' if value.length > max
 
-      text = value.gsub(/[\x00-\x1f\x7f`]/, ' ').strip
-      neutralize_mentions ? text.gsub('@', "@\u200b") : text
+      fence_safe(value.gsub(/[\x00-\x1f\x7f]/, ' ')).strip
     end
 
     def prose(value)
       return '' unless value.is_a?(String)
       raise InvalidReport, 'A description is too long.' if value.length > 800
 
-      value.gsub(/\r\n?/, "\n").gsub(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/, '').strip.gsub('@', "@\u200b")
+      fence_safe(value.gsub(/\r\n?/, "\n").gsub(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/, '')).strip
+    end
+
+    # Backticks and tildes could close a fence. Format characters (U+202E, U+2066,
+    # U+200B and the rest of \p{Cf}) can disguise or reorder what a reader sees.
+    def fence_safe(text)
+      text.gsub(/[`~\p{Cf}]/, '')
     end
 
     def json(status, object)

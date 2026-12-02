@@ -16,9 +16,25 @@ The public report includes the suite ID and version, test kit and version,
 test ID, outcome, result time, feedback time, and a **feedback reference**.
 It omits the raw session ID, run ID, result ID and full session URL. It also
 omits all FHIR inputs and outputs, messages, request and response data, headers,
-and tokens. The server also rejects full session URLs and the current session
-ID in free text. The reporter must review their own text for sensitive data;
-optional contact details are public only after an explicit choice and consent.
+and tokens. Inferno's API is unauthenticated, so anyone holding a session ID
+can read that session's requests, bearer tokens included; a public issue must
+never carry one. The server rejects session links (with or without a scheme or
+host: `/suites/<suite>/<id>`, `test_sessions/<id>` and `?session=<id>`) and the
+supplied session ID in every published free-text field: what was expected and
+what happened, the name, the email and the test name. A bare session ID pasted
+with no session ID supplied cannot be told apart from an ordinary word, so it is
+not detected; the reporter must review their own text for sensitive data.
+Optional contact details are public only after an explicit choice and consent.
+
+Reporter text is never live markdown. The reporter attribution, the test context
+and both descriptions are posted inside fenced `text` blocks, from which the
+server strips backticks, tildes and Unicode format characters (`\p{Cf}`), so
+nothing can close the fence. GitHub renders no links, images, HTML, headings,
+mentions or issue references there, and creates no cross-reference backlinks.
+The title takes only the generated prefix and a test name restricted to letters,
+digits, spaces and `. , : ( ) ' / _ -` (falling back to the test ID if it looks
+like a URL). The server uses its own clock for the feedback time and normalises
+the result time to UTC.
 The GitHub fallback opens a prefilled title and body after the reporter reviews
 the draft on this site. The issue editor requires GitHub sign-in.
 
