@@ -4,8 +4,8 @@ title: AU PS Test Kit
 test_kit_id: au_ps_suite
 maturity: 0
 tags: [ AU ]
-date: 2026-09-10
-version: 1.0.1
+date: 2026-12-02
+version: 1.1.0
 canonical_url: "http://hl7.org.au/fhir/ps"
 logo: /assets/images/au-core-logo.png
 preview_text: Check that a patient summary document conforms to the AU Patient Summary (AU PS) implementation guide. Paste a Bundle, fetch one from a server, or have Inferno call $summary on your server.
@@ -13,6 +13,8 @@ suites:
   - title: AU PS CI build (tracks the IG's CI build)
     id: au_ps_ci_build
     ci_build: true
+  - title: AU PS 1.1.0-draft
+    id: au_ps_v110_draft
   - title: AU PS 1.0.0
     id: au_ps_v100
 sections:
@@ -56,12 +58,12 @@ sections:
   - title: "Source, versions and licence"
     icon: /assets/images/code.svg
     content: >
-      <p>Tests <a href="https://hl7.org.au/fhir/ps/1.0.0/">AU PS 1.0.0</a>. See the <a href="https://hl7.org.au/fhir/ps/history.html">IG history</a> for other publications.</p>
+      <p>Tests <a href="https://hl7.org.au/fhir/ps/">AU PS</a> <a href="https://hl7.org.au/fhir/ps/1.0.0/">1.0.0</a> and <a href="https://hl7.org.au/fhir/ps/1.1.0-draft/">1.1.0-draft</a>, the December 2026 Connectathon snapshot aligned with AU Core 3.0.0-preview1. See the <a href="https://hl7.org.au/fhir/ps/history.html">IG history</a> for publication status.</p>
       <p>Source: <a href="https://github.com/hl7au/au-ps-inferno">github.com/hl7au/au-ps-inferno</a>, built on the <a href="https://inferno-framework.github.io">Inferno Framework</a> and released under the <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>. Free to run locally or adopt in your own test programme.</p>
       <p>This is a reference test kit, not a certification. Passing here does not confer conformance status; see <a href="/about/#available-test-kits">About</a>.</p>
 ---
 
-<p><b>Use this kit if your system produces or serves an AU Patient Summary document.</b> It validates a patient summary Bundle against the <a href="https://hl7.org.au/fhir/ps/1.0.0/">AU PS 1.0.0</a> implementation guide and tells you exactly which element or section is wrong.</p>
+<p><b>Use this kit if your system produces or serves an AU Patient Summary document.</b> It validates a patient summary Bundle against the <a href="https://hl7.org.au/fhir/ps/1.0.0/">AU PS 1.0.0</a> or <a href="https://hl7.org.au/fhir/ps/1.1.0-draft/">1.1.0-draft</a> implementation guide and tells you exactly which element or section is wrong.</p>
 <p>There are three ways to test, pick the one that matches what you have:</p>
 <ul>
   <li><b>Paste a Bundle.</b> You have a patient summary document as JSON or XML. No server needed. Choose <i>AU PS Bundle Instance</i>.</li>
