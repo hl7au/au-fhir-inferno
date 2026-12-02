@@ -112,12 +112,33 @@ secret first syncs or rotates. Do not place a GitHub credential in pull request
 preview namespaces, which run PR supplied chart and application code.
 
 The intake validates typed fields and same-origin requests, caps request size,
-uses a bot trap, and applies Redis-backed limits of 20 reports per IP and 100
-overall per hour. Redis or GitHub failures fail closed without logging the
-report body. The GitHub API identity will appear as the issue author; the
-issue body states whether the reporter chose anonymous or public attribution.
-These simple controls favour low friction. Monitor abuse and add a silent
-challenge only if the limits prove insufficient.
+uses a bot trap, and applies Redis-backed limits: 20 reports per source per
+hour, where a source is an IPv4 address or an IPv6 /64, then 100 reports
+overall per hour and 300 per day. Only admitted reports count towards the
+overall limits, so sources already over their own limit cannot exhaust them.
+Previews are limited to 120 per source per hour and never count towards the
+overall limits; they run the slow feedback reference derivation only after that
+limit admits them. Redis or GitHub failures, and malformed requests, fail closed
+without logging the report body. The GitHub API identity will appear as the
+issue author; the issue body states whether the reporter chose anonymous or
+public attribution. These simple controls favour low friction. Monitor abuse
+and add a silent challenge only if the limits prove insufficient.
+
+### Moderation
+
+Someone must watch new issues while the form is promoted (during an event in
+particular) and close, lock or delete abusive ones; the limits slow abuse but do
+not judge content. To pause account-free submission at once, set the moderation
+switch in Redis from the `inferno-redis` pod:
+
+```
+redis-cli SET feedback:disabled 1
+```
+
+While the key exists, `/feedback/api/config` reports `enabled: false` (the
+"Post public feedback" button stays hidden), submissions return 503 with a
+friendly message, and the GitHub option remains available. Resume with
+`redis-cli DEL feedback:disabled`. No restart is needed.
 
 For community visibility to mean something, maintainers should acknowledge a
 new report in the public issue, reproduce or explain the result, link any

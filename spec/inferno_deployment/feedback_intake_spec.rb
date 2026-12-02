@@ -2,7 +2,9 @@ require_relative '../../lib/inferno_platform_template/feedback_intake'
 
 RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
   let(:issue_client) { instance_double(described_class::GitHubIssueClient) }
-  let(:limiter) { instance_double(described_class::RedisLimiter, allow?: true) }
+  let(:limiter) do
+    instance_double(described_class::RedisLimiter, admit: :ok, preview_allowed?: true, disabled?: false)
+  end
   let(:inner_app) { ->(_env) { [200, { 'Content-Type' => 'text/plain' }, ['inner app']] } }
   let(:middleware) { described_class.new(inner_app, token: 'test-token', issue_client: issue_client, limiter: limiter) }
   let(:request) { Rack::MockRequest.new(middleware) }
@@ -181,13 +183,36 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
   end
 
   it 'enforces the shared rate limit before creating an issue' do
-    allow(limiter).to receive(:allow?).and_return(false)
+    allow(limiter).to receive(:admit).and_return(:source_limited, :global_limited)
     expect(issue_client).not_to receive(:create)
+    expect(submit.status).to eq(429)
     expect(submit.status).to eq(429)
   end
 
+  it 'limits previews before deriving the feedback reference' do
+    allow(limiter).to receive(:preview_allowed?).and_return(false)
+    expect(InfernoPlatformTemplate::FeedbackReference).not_to receive(:for)
+    expect(submit(report, path: described_class::PREVIEW_PATH).status).to eq(429)
+  end
+
+  it 'pauses account-free submission while the moderation switch is set' do
+    allow(limiter).to receive_messages(disabled?: true, admit: :disabled)
+    expect(issue_client).not_to receive(:create)
+    expect(JSON.parse(request.get(described_class::CONFIG_PATH).body)).to eq('enabled' => false)
+    response = submit
+    expect(response.status).to eq(503)
+    expect(JSON.parse(response.body)['error']).to include('GitHub')
+    expect(submit(report, path: described_class::PREVIEW_PATH).status).to eq(200)
+  end
+
+  it 'reports submission as enabled only when configured and Redis answers' do
+    expect(JSON.parse(request.get(described_class::CONFIG_PATH).body)).to eq('enabled' => true)
+    allow(limiter).to receive(:disabled?).and_raise(RedisClient::CannotConnectError)
+    expect(JSON.parse(request.get(described_class::CONFIG_PATH).body)).to eq('enabled' => false)
+  end
+
   it 'advertises when the dedicated credential has not been provisioned' do
-    unconfigured = described_class.new(inner_app, token: '')
+    unconfigured = described_class.new(inner_app, token: '', limiter: limiter)
     client = Rack::MockRequest.new(unconfigured)
     expect(JSON.parse(client.get(described_class::CONFIG_PATH).body)).to eq('enabled' => false)
     expect(client.post(described_class::PATH).status).to eq(503)
@@ -214,6 +239,7 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     expect { client.create(title: 'Title', body: 'Body') }.to raise_error(described_class::GitHubIssueClient::Failure)
 
     real = described_class.new(inner_app, token: 'test-token', limiter: limiter)
+    expect(limiter).to receive(:admit).and_return(:ok)
     response = Rack::MockRequest.new(real).post(described_class::PATH, 'CONTENT_TYPE' => 'application/json',
                                                                         'HTTP_ORIGIN' => 'http://example.org',
                                                                         input: JSON.generate(report))

@@ -2,6 +2,7 @@
 # stays in the web process; the browser never receives it or the raw issue API.
 require 'json'
 require 'digest'
+require 'ipaddr'
 require 'net/http'
 require 'redis-client'
 require 'time'
@@ -26,12 +27,12 @@ module InfernoPlatformTemplate
     def initialize(app, token: ENV['FEEDBACK_GITHUB_TOKEN'], issue_client: nil, limiter: nil)
       @app = app
       @issue_client = issue_client || GitHubIssueClient.new(token) unless token.to_s.empty?
-      @limiter = limiter || RedisLimiter.new if @issue_client
+      @limiter = limiter || RedisLimiter.new
     end
 
     def call(env)
       request = Rack::Request.new(env)
-      return json(200, enabled: !@issue_client.nil?) if request.get? && request.path == CONFIG_PATH
+      return json(200, enabled: submissions_enabled?) if request.get? && request.path == CONFIG_PATH
       return @app.call(env) unless [PATH, PREVIEW_PATH].include?(request.path)
       return json(405, error: 'Method not allowed') unless request.post?
       return json(503, error: 'Anonymous submission is not configured here yet.') if request.path == PATH && !@issue_client
@@ -44,11 +45,18 @@ module InfernoPlatformTemplate
 
       data = JSON.parse(raw)
       report = build_report(data)
+      # Rendering derives the slow feedback reference, so it runs only after a limit
+      # admits the request.
       if request.path == PREVIEW_PATH
+        return json(429, error: TOO_MANY) unless @limiter.preview_allowed?(request.ip)
+
         return json(200, render(report).slice(:title, :context, :expected, :actual, :reporter, :body))
       end
 
-      return json(429, error: 'Too many reports just now. Please try again later.') unless @limiter.allow?(request.ip)
+      case @limiter.admit(request.ip)
+      when :disabled then return json(503, error: PAUSED)
+      when :source_limited, :global_limited then return json(429, error: TOO_MANY)
+      end
 
       issue = render(report)
       url = @issue_client.create(title: issue[:title], body: issue[:body])
@@ -68,7 +76,18 @@ module InfernoPlatformTemplate
 
     class InvalidReport < StandardError; end
 
+    TOO_MANY = 'Too many reports just now. Please try again later or use GitHub directly.'.freeze
+    PAUSED = 'Account-free feedback is paused just now. You can still post this report through GitHub.'.freeze
+
     private
+
+    # Off without a token, and while a maintainer has set the moderation switch
+    # (feedback:disabled in Redis). If Redis cannot answer, the button stays hidden.
+    def submissions_enabled?
+      !@issue_client.nil? && !@limiter.disabled?
+    rescue RedisClient::Error
+      false
+    end
 
     def same_origin?(request)
       origin = request.get_header('HTTP_ORIGIN')
@@ -220,24 +239,77 @@ module InfernoPlatformTemplate
                  'X-Content-Type-Options' => 'nosniff' }, [JSON.generate(object)]]
     end
 
+    # Redis-backed limits shared by every web pod, and the moderation switch.
+    #
+    # A report counts against its source (an IPv4 address, or an IPv6 /64, which one
+    # subscriber usually controls whole) and then against hourly and daily totals.
+    # The totals move only for a report that is admitted, so sources already over
+    # their own limit cannot use rejected requests to exhaust them. The daily total
+    # also bounds the burst a fixed hourly window allows across an hour boundary.
+    # Previews have their own per-source limit and never touch the totals.
     class RedisLimiter
-      SCRIPT = <<~LUA.freeze
-        local ip_count = redis.call('INCR', KEYS[1])
-        if ip_count == 1 then redis.call('EXPIRE', KEYS[1], 7200) end
-        local total_count = redis.call('INCR', KEYS[2])
-        if total_count == 1 then redis.call('EXPIRE', KEYS[2], 7200) end
-        return {ip_count, total_count}
+      DISABLED_KEY = 'feedback:disabled'.freeze
+      SOURCE_PER_HOUR = 20
+      ALL_PER_HOUR = 100
+      ALL_PER_DAY = 300
+      PREVIEWS_PER_HOUR = 120
+      RESULTS = { 0 => :ok, 1 => :source_limited, 2 => :global_limited, 3 => :disabled }.freeze
+
+      SUBMIT_SCRIPT = <<~LUA.freeze
+        if redis.call('EXISTS', KEYS[1]) == 1 then return 3 end
+        local source = redis.call('INCR', KEYS[2])
+        if source == 1 then redis.call('EXPIRE', KEYS[2], 7200) end
+        if source > tonumber(ARGV[1]) then return 1 end
+        local hour = tonumber(redis.call('GET', KEYS[3]) or '0')
+        local day = tonumber(redis.call('GET', KEYS[4]) or '0')
+        if hour >= tonumber(ARGV[2]) or day >= tonumber(ARGV[3]) then return 2 end
+        if redis.call('INCR', KEYS[3]) == 1 then redis.call('EXPIRE', KEYS[3], 7200) end
+        if redis.call('INCR', KEYS[4]) == 1 then redis.call('EXPIRE', KEYS[4], 172800) end
+        return 0
       LUA
 
-      def initialize
-        @pool = RedisClient.config(url: ENV.fetch('REDIS_URL', 'redis://localhost:6379')).new_pool(size: 5, timeout: 0.5)
+      PREVIEW_SCRIPT = <<~LUA.freeze
+        local count = redis.call('INCR', KEYS[1])
+        if count == 1 then redis.call('EXPIRE', KEYS[1], 7200) end
+        return count
+      LUA
+
+      # The limit key for a client address: IPv4 as is, IPv6 by its /64.
+      def self.source(ip)
+        address = IPAddr.new(ip.to_s).native
+        address.ipv6? ? "#{address.mask(64)}/64" : address.to_s
+      rescue IPAddr::Error
+        ip.to_s
       end
 
-      def allow?(ip)
-        bucket = Time.now.to_i / 3600
-        source = Digest::SHA256.hexdigest(ip.to_s)[0, 24]
-        counts = @pool.with { |redis| redis.call('EVAL', SCRIPT, 2, "feedback:ip:#{source}:#{bucket}", "feedback:all:#{bucket}") }
-        counts[0] <= 20 && counts[1] <= 100
+      def initialize(url: ENV.fetch('REDIS_URL', 'redis://localhost:6379'), pool: nil)
+        @pool = pool || RedisClient.config(url: url).new_pool(size: 5, timeout: 0.5)
+      end
+
+      # One of :ok, :source_limited, :global_limited or :disabled.
+      def admit(ip, now: Time.now)
+        hour = now.to_i / 3600
+        day = now.to_i / 86_400
+        keys = [DISABLED_KEY, "feedback:ip:#{digest(ip)}:#{hour}", "feedback:all:#{hour}", "feedback:day:#{day}"]
+        result = @pool.with do |redis|
+          redis.call('EVAL', SUBMIT_SCRIPT, keys.size, *keys, SOURCE_PER_HOUR, ALL_PER_HOUR, ALL_PER_DAY)
+        end
+        RESULTS.fetch(result)
+      end
+
+      def preview_allowed?(ip, now: Time.now)
+        key = "feedback:preview:#{digest(ip)}:#{now.to_i / 3600}"
+        @pool.with { |redis| redis.call('EVAL', PREVIEW_SCRIPT, 1, key) } <= PREVIEWS_PER_HOUR
+      end
+
+      def disabled?
+        @pool.with { |redis| redis.call('EXISTS', DISABLED_KEY) } == 1
+      end
+
+      private
+
+      def digest(ip)
+        Digest::SHA256.hexdigest(self.class.source(ip))[0, 24]
       end
     end
 
