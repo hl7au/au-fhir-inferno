@@ -13,7 +13,8 @@ top of that flow.
    (`build-and-release-package.yaml`). Staging auto-updates via ArgoCD Image Updater.
 2. The same workflow prepares a **prod-promotion PR** on branch `promote/prod-<sha>` that
    bumps `deploy/prod-image.yaml` (and `values-prod.yaml` with it) to the built SHA. The PR body carries a changelog, risk flags,
-   and a **proposed SemVer** (patch bump of the latest `vX.Y.Z` tag).
+   and a **proposed SemVer** (patch bump of the latest `vX.Y.Z` tag). It opens with the
+   staging link, so the release owner can look at the build before approving it.
    - If a `PROMOTE_TOKEN` secret exists, the PR is **auto-opened as a draft**.
    - Otherwise a one-click prefilled compare link is printed in the run summary (fallback).
 3. A human sets the version and merges (the gate):

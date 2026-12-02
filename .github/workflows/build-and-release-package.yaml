@@ -179,6 +179,8 @@ jobs:
           {
             echo "Promote prod \`${PROD_SHA:0:7}\` → \`${GITHUB_SHA:0:7}\` — staging already runs this exact artifact."
             echo ""
+            echo "**See it first on staging: https://development.inferno.sparked-fhir.com** (prod looks the same once this merges)."
+            echo ""
             echo "## Release version"
             echo "Proposed: **${PROPOSED}** (patch bump of \`${LATEST_TAG}\`)."
             echo "To choose a different version, edit this PR's **title** to end with \`-> vX.Y.Z\`,"
