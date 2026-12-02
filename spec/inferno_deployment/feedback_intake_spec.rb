@@ -84,6 +84,30 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     expect(preview.status).to eq(200)
   end
 
+  it 'answers an empty or invalid UTF-8 body with a 4xx rather than raising' do
+    headers = { 'CONTENT_TYPE' => 'application/json', 'HTTP_ORIGIN' => 'http://example.org' }
+    expect(request.post(described_class::PATH, headers.merge(input: '')).status).to eq(422)
+    invalid = JSON.generate(report).sub('A clearer', "A \xFF\xFE clearer".b)
+    expect(request.post(described_class::PATH, headers.merge(input: invalid)).status).to eq(422)
+    expect(request.post(described_class::PREVIEW_PATH, headers.merge(input: invalid)).status).to eq(422)
+  end
+
+  it 'maps TLS and protocol errors from GitHub to a 502 without leaking the token' do
+    stub_request(:post, 'https://api.github.com/repos/hl7au/au-fhir-inferno/issues').to_raise(OpenSSL::SSL::SSLError)
+    client = described_class::GitHubIssueClient.new('test-token')
+    expect { client.create(title: 'Title', body: 'Body') }.to raise_error(described_class::GitHubIssueClient::Failure)
+
+    stub_request(:post, 'https://api.github.com/repos/hl7au/au-fhir-inferno/issues').to_raise(Net::HTTPBadResponse)
+    expect { client.create(title: 'Title', body: 'Body') }.to raise_error(described_class::GitHubIssueClient::Failure)
+
+    real = described_class.new(inner_app, token: 'test-token', limiter: limiter)
+    response = Rack::MockRequest.new(real).post(described_class::PATH, 'CONTENT_TYPE' => 'application/json',
+                                                                        'HTTP_ORIGIN' => 'http://example.org',
+                                                                        input: JSON.generate(report))
+    expect(response.status).to eq(502)
+    expect(response.body).not_to include('test-token')
+  end
+
   it 'sends only title and body to the GitHub issue endpoint' do
     url = 'https://github.com/hl7au/au-fhir-inferno/issues/125'
     stub = stub_request(:post, 'https://api.github.com/repos/hl7au/au-fhir-inferno/issues')

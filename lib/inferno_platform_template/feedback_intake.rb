@@ -32,8 +32,9 @@ module InfernoPlatformTemplate
       return json(403, error: 'Open this form on the Inferno site to submit feedback.') unless same_origin?(request)
       return json(415, error: 'Expected JSON') unless request.media_type == 'application/json'
 
-      raw = request.body.read(MAX_BODY_BYTES + 1)
+      raw = String.new(request.body&.read(MAX_BODY_BYTES + 1).to_s, encoding: Encoding::UTF_8)
       return json(413, error: 'Feedback is too long.') if raw.bytesize > MAX_BODY_BYTES
+      return json(422, error: 'The report could not be read.') unless raw.valid_encoding?
 
       data = JSON.parse(raw)
       report = build_report(data)
@@ -49,6 +50,11 @@ module InfernoPlatformTemplate
       json(503, error: 'Feedback intake is temporarily unavailable. Please try again later.')
     rescue GitHubIssueClient::Failure
       json(502, error: 'The issue could not be posted. Please try again later or use GitHub directly.')
+    rescue StandardError => e
+      # Fail closed on anything unexpected. Log the class only: exception messages
+      # (JSON errors in particular) can quote the report body.
+      warn "Feedback intake failed: #{e.class}"
+      json(500, error: 'The report could not be processed. Please try again later or use GitHub directly.')
     end
 
     class InvalidReport < StandardError; end
@@ -218,7 +224,9 @@ module InfernoPlatformTemplate
         raise Failure unless url.is_a?(String) && url.match?(%r{\Ahttps://github\.com/hl7au/au-fhir-inferno/issues/\d+\z})
 
         url
-      rescue JSON::ParserError, Timeout::Error, SocketError, IOError, SystemCallError
+      rescue StandardError
+        # TLS, protocol, timeout, socket and encoding errors all mean the same thing to
+        # the reporter. Never include the token or request body in what is raised.
         raise Failure
       end
     end
