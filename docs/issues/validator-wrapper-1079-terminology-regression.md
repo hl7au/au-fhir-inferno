@@ -7,6 +7,11 @@
 > Read this before bumping `inferno.validatorImageUri`. The pin is a deliberate hold,
 > not neglect.
 
+> **Update 2026-12-02:** wrapper **1.0.86** (core 7.0.3) still sends no cache id to
+> Ontoserver, but no longer pays for it: after the first validation of a session it
+> makes no terminology calls at all, and it was faster than 1.0.78 in every interleaved
+> run, with identical AU Core results. See [section 6](#6-wrapper-1086-core-703-2026-12-02).
+
 ---
 
 ## 1. What changed upstream
@@ -117,3 +122,79 @@ around the heap-pressure engine reload that 1.0.68 lacked, which is why the hold
   CapabilityStatement, which is strong but circumstantial about the request path.
 - Confirm current `main` still removes the fallback; this was verified at 6.9.11/6.9.12
   only.
+
+## 6. Wrapper 1.0.86 (core 7.0.3), 2026-12-02
+
+Re-measured ahead of a prod deploy, against 1.0.78 (core 6.9.7) and 1.0.79 (core 6.9.11)
+as controls. Image contents verified: 1.0.86 ships `org.hl7.fhir.validation` 7.0.3 on
+Temurin 17.0.21 with `-XX:-UseBASE64Intrinsics` in its `CMD`.
+
+**Where:** a 12-core Apple silicon laptop running the amd64 images under emulation, on
+a shared machine (load average 4 to 26 during runs), reaching `tx.dev.hl7.org.au`
+(Ontoserver 6.28.2, still no `$cache-control`) over the internet. Absolute times are
+therefore not comparable with sections 3 and 4; the arms were interleaved so drift
+affects them equally. This setup did **not** reproduce the 1.0.79 slowdown of section 3
+(1.0.79 was no slower than 1.0.78 here), so the 1.0.78 vs 1.0.86 comparison below should
+be read as "on the same machine, interleaved", not as a reproduction of the cluster
+figures.
+
+**Mechanism.** The core source at 7.0.3 still starts a cache only through
+`$cache-control` and has no fallback, and the wire agrees. With `txLog` on, one cold
+plus 5 warm plus 20 concurrent validations of the 23KB AU PS bundle:
+
+| wrapper | tx calls | with `cache-id` | calls after the first validation |
+|---|---|---|---|
+| 1.0.78 | 160 | 98 | 2 to 3 per validation |
+| 1.0.79 | 157 | 0 | 2 to 3 per validation |
+| 1.0.86 | 90 | 0 | **0** |
+
+1.0.78 and 1.0.79 re-ask the server a few `$validate-code` questions on every
+validation (with and without the cache id respectively). 1.0.86 answers every repeat
+from its own cache, so the missing server-side cache no longer costs anything in steady
+state; it only touches the server while building a session.
+
+**Direct, the section 3 method** (one warm session, the AU PS bundle, `-Xmx3g`, three
+interleaved rounds per version, 8 batches of conc=10 each):
+
+| wrapper | first call (cold) | warm conc=1 median | conc=10 batch mean, steady median |
+|---|---|---|---|
+| 1.0.78 | 113 / 129 / 140 s | 1.35 s | 10.6 s |
+| 1.0.79 | 121 / 126 / 128 s | 1.68 s | 7.6 s |
+| 1.0.86 | 80 / 69 / 61 s | 0.89 s | **2.5 s** |
+
+All 774 responses (258 per version) returned the same 46-issue outcome.
+
+**End to end:** AU Core v2.0.0 (425 tests) through Inferno (`f68c435` image) against a
+local HAPI loaded with au-fhir-test-data v2.0.0, fresh stack per pair, a cold run then a
+warm run in the same stack, interleaved 78, 86, 86, 78, then one more pair at `-Xmx4g`:
+
+| wrapper | heap | cold run | warm run | validation tests, cold / warm |
+|---|---|---|---|---|
+| 1.0.78 | 3g | 608 s, 614 s | 205 s, 229 s | 391 / 89 s, 404 / 101 s |
+| 1.0.86 | 3g | 387 s, 364 s | 167 s, 123 s | 189 / 28 s, 188 / 27 s |
+| 1.0.78 | 4g | 561 s | 165 s | 358 / 78 s |
+| 1.0.86 | 4g | 294 s | 128 s | 168 / 18 s |
+
+Results: 408 pass / 14 fail / 3 skip on both versions. The only result that differed
+between runs was the Location validation test, which failed on one 1.0.78 pair and on
+one 1.0.86 pair because `tx.dev.hl7.org.au` intermittently returned
+`JpaSystemException` / `OntoserverException` / `UnexpectedRollbackException`; direct
+probes at the same time got the same JDBC error on about half of plain
+`ValueSet/$validate-code` calls, with or without a cache id. The one deterministic text
+change is that 7.0.3 reports the failed fetch of `http://hl7.org.au/fhir/ereq/...`
+profiles as `https://...` (same severity).
+
+**Memory.** Heap used after a forced full GC with one AU Core v2.0.0 engine: 1.0.78
+about 3.07 GiB (the whole 3g heap, and the same at 4g), 1.0.86 about 1.58 GiB. For the
+AU PS engine: 2.35 GiB vs 1.31 GiB. This figure includes softly reachable caches, so it
+is an upper bound on the live set, but 1.0.86 holds about half of what 1.0.78 does.
+Dev has run 1.0.86 at `-Xmx3g` since 2026-11-24 with no restarts.
+
+**Other changes in 1.0.79 to 1.0.86 that matter here:** the session cache, reload
+threshold and `TERMINOLOGY_CLIENT_USE_CACHE_ID` environment variables are unchanged; the
+wrapper's `Cache size:` lines moved to debug (the core's `Cached session exists` lines
+remain); core 7.x refuses to fetch from non-public addresses (a terminology server on a
+private IP or `host.docker.internal` is rejected), which does not affect
+`tx.dev.hl7.org.au`.
+
+Raw data and scripts were kept with the session that produced them, not in this repo.
