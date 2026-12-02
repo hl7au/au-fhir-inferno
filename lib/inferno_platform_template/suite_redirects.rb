@@ -17,14 +17,15 @@
 #
 # nginx matched `^/suites/au_core_v\d+(_ballot)?/?$`, which does not match
 # au_core_v300_ballot1: the trailing digit after _ballot falls outside the group, so the
-# suite that is actually current on this platform was never redirected. Matching on the
-# kit's id prefix has no such failure mode, and a new suite version needs no change here.
+# suite that was current on this platform was never redirected. Its successor,
+# au_core_v300_preview1, would have missed too. Matching on the kit's id prefix has no such
+# failure mode, and a new suite version needs no change here.
 #
 # THE BOUNDARY THAT MUST HOLD
 #
 # Only ONE path segment under /suites may match. Everything else under /suites belongs to
 # Inferno Core, and taking any of it over breaks the application: session pages
-# (/suites/au_core_v300_ballot1/<uuid>), the API (/suites/api/...), session creation
+# (/suites/au_core_v300_preview1/<uuid>), the API (/suites/api/...), session creation
 # (/suites/test_sessions/...), custom pages and the bundled assets
 # (/suites/public/...). Hence the explicit single-segment test below.
 module InfernoPlatformTemplate

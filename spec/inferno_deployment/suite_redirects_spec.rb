@@ -2,8 +2,9 @@
 #
 # Two failure modes matter, and they pull in opposite directions. Under-matching is what
 # the nginx version actually did: its `au_core_v\d+(_ballot)?` regex missed
-# au_core_v300_ballot1, the suite this platform currently leads with, so backing out of a
-# session landed on the bare suite page. Over-matching is worse: taking over a
+# au_core_v300_ballot1, the suite this platform then led with, so backing out of a session
+# landed on the bare suite page. It misses au_core_v300_preview1, the current lead suite,
+# for the same reason. Over-matching is worse: taking over a
 # multi-segment path under /suites breaks session pages, the API or session creation
 # outright. Both directions are asserted here, and the mapping itself is checked against
 # the site content so it cannot drift from the pages it points at.
@@ -32,10 +33,16 @@ RSpec.describe InfernoPlatformTemplate::SuiteRedirects do
 
   describe 'suite landing pages' do
     it 'redirects an AU Core suite to the AU Core kit page' do
-      response = request.get('/suites/au_core_v300_ballot1')
+      response = request.get('/suites/au_core_v300_preview1')
 
       expect(response.status).to eq(302)
       expect(response['Location']).to eq('/test-kits/au-core/')
+    end
+
+    # A suite the kit no longer ships still redirects: a bookmarked landing page for a
+    # retired version reaches the kit page rather than an Inferno error for an unknown suite.
+    it 'redirects a retired AU Core suite id the same way' do
+      expect(request.get('/suites/au_core_v300_ballot1')['Location']).to eq('/test-kits/au-core/')
     end
 
     it 'redirects an AU PS suite to the AU PS kit page' do
@@ -55,7 +62,7 @@ RSpec.describe InfernoPlatformTemplate::SuiteRedirects do
     # Every one of these is a live Inferno route. A redirect on any of them is an outage,
     # not a cosmetic bug.
     it 'never touches a session page' do
-      expect(request.get('/suites/au_core_v300_ballot1/abc').body).to eq('inner app')
+      expect(request.get('/suites/au_core_v300_preview1/abc').body).to eq('inner app')
     end
 
     it 'never touches the API' do
