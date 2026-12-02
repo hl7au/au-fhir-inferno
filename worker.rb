@@ -3,6 +3,7 @@ require 'sidekiq-cron'
 
 require_relative 'lib/inferno_platform_template/delete_old_sessions'
 require_relative 'lib/inferno_platform_template/patches'
+require_relative 'lib/inferno_platform_template/suite_input_defaults'
 require_relative 'lib/inferno_platform_template/database_pool'
 
 # Per-runnable duration tracking is dev-only (see config.ru). Test runs execute in this
@@ -33,6 +34,7 @@ if ENV['OTEL_EXPORTER_OTLP_ENDPOINT']
 end
 
 Inferno::Application.finalize!
+InfernoPlatformTemplate::SuiteInputDefaults.apply!
 
 InfernoPlatformTemplate::DatabasePool.configure!
 
