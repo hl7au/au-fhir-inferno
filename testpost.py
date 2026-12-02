@@ -34,7 +34,7 @@ CONFIG = {
     "dev": {
         "base": "https://development.inferno.sparked-fhir.com",
         "path": "/suites/api/test_sessions",
-        "params": {"test_suite_id": "au_core_v210_draft"},
+        "params": {"test_suite_id": "au_core_v300_preview1"},
         "payload": None,          # None -> empty POST body. Or a dict -> sent as JSON.
         "headers": {},
         "note": "has the available_inputs fix",
@@ -42,7 +42,7 @@ CONFIG = {
     "prod": {
         "base": "https://inferno.sparked-fhir.com",
         "path": "/suites/api/test_sessions",
-        "params": {"test_suite_id": "au_core_v210_draft"},
+        "params": {"test_suite_id": "au_core_v300_preview1"},
         "payload": None,
         "headers": {},
         "note": "no fix (pinned older image)",

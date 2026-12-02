@@ -126,7 +126,8 @@ To run a different suite, change `SUITE` in the workflow and the file names in
 `GET http://localhost:4567/suites/api/test_suites` (or on the hosted instance at
 <https://inferno.hl7.org.au/suites/api/test_suites>):
 `au_core_v100`, `au_core_v200`, `au_core_v210_draft` and `au_core_v300_ballot1` in
-image v1.2.2. Use the test data release that matches the AU Core version you build to.
+image v1.2.2. Images built with au_core_test_kit 1.5.0 or later offer `au_core_v100`,
+`au_core_v200` and `au_core_v300_preview1` instead. Use the test data release that matches the AU Core version you build to.
 A suite that stops to wait for a person (a SMART App Launch login, for example) cannot
 run in CI; the script stops with an error if a run ends waiting.
 

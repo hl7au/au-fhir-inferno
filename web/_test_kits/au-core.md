@@ -4,8 +4,8 @@ title: AU Core Test Kit
 test_kit_id: au_core_test_kit
 maturity: 1
 tags: [ AU ]
-date: 2026-09-10
-version: 1.4.6
+date: 2026-12-02
+version: 1.5.0
 canonical_url: "http://hl7.org.au/fhir/core"
 logo: /assets/images/au-core-logo.png
 preview_text: Check that a FHIR server's API conforms to AU Core. Inferno queries your server the way an AU Core client would and validates every resource it gets back.
@@ -13,8 +13,8 @@ suites:
   - title: AU Core CI build (tracks the IG's CI build)
     id: au_core_ci_build
     ci_build: true
-  - title: AU Core v3.0.0-ballot1
-    id: au_core_v300_ballot1
+  - title: AU Core v3.0.0-preview1
+    id: au_core_v300_preview1
   - title: AU Core v2.0.0
     id: au_core_v200
   - title: AU Core v1.0.0
@@ -60,7 +60,7 @@ sections:
   - title: "Source, versions and licence"
     icon: /assets/images/code.svg
     content: >
-      <p>Tests <a href="https://hl7.org.au/fhir/core/">AU Core</a> v1.0.0, v2.0.0 and v3.0.0-ballot1. See the <a href="https://hl7.org.au/fhir/core/history.html">IG history</a> for publication status. The tests are generated from the IG package with the <a href="https://github.com/hl7au/inferno_suite_generator">Inferno Suite Generator</a>, so a new IG release can be turned into a new suite quickly.</p>
+      <p>Tests <a href="https://hl7.org.au/fhir/core/">AU Core</a> v1.0.0, v2.0.0 and v3.0.0-preview1. See the <a href="https://hl7.org.au/fhir/core/history.html">IG history</a> for publication status. The tests are generated from the IG package with the <a href="https://github.com/hl7au/inferno_suite_generator">Inferno Suite Generator</a>, so a new IG release can be turned into a new suite quickly.</p>
       <p>Source: <a href="https://github.com/hl7au/au-fhir-core-inferno">github.com/hl7au/au-fhir-core-inferno</a>, built on the <a href="https://inferno-framework.github.io">Inferno Framework</a> and released under the <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a>. Free to run locally or adopt in your own test programme.</p>
       <p>This is a reference test kit, not a certification. Passing here does not confer conformance status; see <a href="/about/#available-test-kits">About</a>.</p>
 ---

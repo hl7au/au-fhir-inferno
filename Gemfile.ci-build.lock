@@ -28,13 +28,13 @@ GIT
 
 GIT
   remote: https://github.com/hl7au/inferno_suite_generator.git
-  revision: 9aff974c4f6f58a744ca4b750db61ffb1fbcd02d
-  ref: 9aff974c4f6f58a744ca4b750db61ffb1fbcd02d
+  revision: d13c1e7be2caf7578ecd2d66ad6345332994227b
+  ref: d13c1e7be2caf7578ecd2d66ad6345332994227b
   specs:
     inferno_suite_generator (0.1.0)
       deep_merge (~> 1.2, >= 1.2.2)
       fhirpath-rb (>= 0.1.7)
-      inferno_core (= 1.4.4)
+      inferno_core (~> 1.4, >= 1.4.1)
       jsonpath (~> 1.1, >= 1.1.5)
 
 GEM
@@ -558,7 +558,7 @@ DEPENDENCIES
   connection_pool (~> 2.5)
   database_cleaner-sequel (~> 1.8)
   factory_bot (~> 6.1)
-  inferno_core (~> 1.4.3)
+  inferno_core (>= 1.4.4, < 1.7)
   inferno_suite_generator!
   jekyll
   opentelemetry-exporter-otlp
