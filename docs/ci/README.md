@@ -243,17 +243,16 @@ change them.
 | What | Pinned to | Where to look for a newer one |
 | --- | --- | --- |
 | Inferno (`ghcr.io/hl7au/au-fhir-inferno`) | `v1.2.2`, the release hosted at inferno.hl7.org.au | [Releases](https://github.com/hl7au/au-fhir-inferno/releases) |
-| Validator (`markiantorno/validator-wrapper`) | `1.0.78`, held on purpose (below) | Keep in step with `validatorImageUri` in [`infra/helm/inferno/values-prod.yaml`](../../infra/helm/inferno/values-prod.yaml) |
+| Validator (`markiantorno/validator-wrapper`) | `1.0.86` | Keep in step with `validatorImageUri` in [`infra/helm/inferno/values-prod.yaml`](../../infra/helm/inferno/values-prod.yaml) |
 | Test data (`hl7au/au-fhir-test-data`) | `v2.0.0`, commit `6dd0e1a8` (`TEST_DATA_REF` in the workflow) | [Releases](https://github.com/hl7au/au-fhir-test-data/releases) |
 | PostgreSQL, Redis | `postgres:19.0-alpine`, `redis:8.10.3-alpine` | Docker Hub |
 | HAPI FHIR (placeholder only) | `hapiproject/hapi:v8.12.0-2` | Replaced by your server |
 | `actions/checkout`, `actions/upload-artifact` | `v7.0.1`, `v7.0.2` | Their GitHub releases |
 
-The validator is held at 1.0.78 because the hosted Inferno runs that version: from
-1.0.79 the validator stops using server-side terminology caching against Ontoserver,
-which `tx.dev.hl7.org.au` runs, and validation takes about twice as long
-([details](../issues/validator-wrapper-1079-terminology-regression.md)). Results are the
-same either way, so moving it only costs time.
+The validator matches the hosted Inferno's version. Versions 1.0.79 to 1.0.81 were
+about twice as slow against Ontoserver, which `tx.dev.hl7.org.au` runs, so check
+[the regression notes](../issues/validator-wrapper-1079-terminology-regression.md)
+before moving it.
 
 To update an image, change the tag and replace the digest with the one
 `docker buildx imagetools inspect <image>:<tag>` prints for the whole image (the
