@@ -109,7 +109,7 @@ title: Give feedback
     <div class="feedback-actions">
       <button id="feedback-edit" type="button" class="btn btn-secondary">Edit feedback</button>
       <button id="feedback-submit" type="button" class="btn btn-attention" hidden>Post public feedback</button>
-      <a id="feedback-issue" class="btn btn-secondary" href="https://github.com/hl7au/au-fhir-inferno/issues/new"
+      <a id="feedback-issue" class="btn btn-secondary" href="https://github.com/hl7au/au-fhir-inferno/issues/new" hidden
          target="_blank" rel="noopener noreferrer">Use GitHub instead</a>
       <button id="feedback-copy" type="button" class="btn btn-secondary">Copy report</button>
     </div>
@@ -138,7 +138,7 @@ title: Give feedback
     background: var(--color-background); border: 1px solid var(--color-border);
     border-top: 4px solid var(--color-accent); border-radius: var(--radius-sm); }
   .feedback-card[hidden], #feedback-result-fields[hidden], .feedback-contact[hidden] { display: none; }
-  #feedback-submit[hidden] { display: none; }
+  #feedback-submit[hidden], #feedback-issue[hidden] { display: none; }
   .feedback-card label { margin-top: var(--spacing-sm); font-weight: var(--font-weight-semibold); }
   .feedback-card input, .feedback-card select, .feedback-card textarea { width: 100%; padding: var(--spacing-sm);
     border: 1px solid var(--color-border-dark); border-radius: var(--radius-xs);

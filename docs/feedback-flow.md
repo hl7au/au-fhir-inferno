@@ -35,8 +35,10 @@ The title takes only the generated prefix and a test name restricted to letters,
 digits, spaces and `. , : ( ) ' / _ -` (falling back to the test ID if it looks
 like a URL). The server uses its own clock for the feedback time and normalises
 the result time to UTC.
-The GitHub fallback opens a prefilled title and body after the reporter reviews
-the draft on this site. The issue editor requires GitHub sign-in.
+The GitHub fallback opens the server's own title and fenced body, prefilled,
+after the reporter reviews the draft on this site. It appears only after a
+successful preview: if the preview fails, there is no client-built fallback.
+The issue editor requires GitHub sign-in.
 
 ## Trace correlation
 
@@ -75,7 +77,8 @@ messages and request summaries, but keeps only allowlisted scalar fields. Test
 numbers and titles come from suite metadata. Failed and errored results appear
 first in the picker. The server rebuilds the public context from typed fields
 and computes the feedback reference itself; a preview endpoint returns the
-same fields shown to the reporter. No report is stored by this application.
+same fields shown to the reporter, and the issue body the GitHub fallback uses.
+No report is stored by this application.
 If account-free intake is unavailable, the page offers a copy button and a
 GitHub issue-editor link; that fallback requires GitHub sign-in. The link uses
 GitHub's standard title and body parameters because issue forms on this branch

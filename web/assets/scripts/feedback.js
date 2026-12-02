@@ -216,7 +216,9 @@
     }
   }
 
-  async function report() {
+  // Collects the typed fields for the intake. The server builds every public word
+  // (title, context, feedback reference and issue body) and returns it as a preview.
+  function report() {
     const isResult = kind.value === 'result';
     const chosen = selectedResult();
     const reference = session.value.trim();
@@ -242,54 +244,23 @@
       $('feedback-name').focus();
       return null;
     }
-
-    const subject = isResult
-      ? `AU Inferno result feedback: ${(testName || testId).slice(0, 120)}`
-      : 'AU Inferno general feedback';
-    const resultTime = isResult ? safeTime(chosen?.created_at) : '';
-    const feedbackTime = new Date().toISOString();
-    const reporter = identity === 'named'
-      ? [name, email && `Contact email (public): ${email}`].filter(Boolean).join('\n')
-      : 'Anonymous community member';
-    const context = [
-      `Test kit: ${suiteOption?.dataset.kit || 'Not specified'}`,
-      `Test kit version: ${suiteOption?.dataset.kitVersion || 'Not available'}`,
-      `Suite ID: ${suiteId || 'Not specified'}`,
-      `Suite version: ${suiteVersion || 'Not available'}`,
-      `Test: ${isResult ? (testName || 'Not available') : 'Not applicable'}`,
-      `Test ID: ${isResult ? testId : 'Not applicable'}`,
-      `Outcome: ${isResult ? (safeReference(chosen?.result) || outcome.value) : 'Not applicable'}`,
-      `Result time (UTC): ${isResult ? (resultTime || 'Not available') : 'Not applicable'}`,
-      `Feedback time (UTC): ${feedbackTime}`,
-      // The server derives the reference; it arrives with the preview.
-      'Feedback reference: Not available'
-    ];
     return {
-      subject,
-      type: isResult ? 'Problem with a test result' : 'General feedback',
-      context: context.join('\n'),
+      type: kind.value,
+      website: $('feedback-website').value,
+      sessionId: reference,
+      suiteId,
+      suiteVersion,
+      kitVersion: suiteOption?.dataset.kitVersion || '',
+      testId: isResult ? testId : '',
+      testName: isResult ? testName : '',
+      outcome: isResult ? (safeReference(chosen?.result) || outcome.value) : '',
+      resultTime: isResult ? safeTime(chosen?.created_at) : '',
       expected: $('feedback-expected').value.trim(),
       actual: $('feedback-actual').value.trim(),
-      reporter,
-      payload: {
-        type: kind.value,
-        website: $('feedback-website').value,
-        sessionId: reference,
-        suiteId,
-        suiteVersion,
-        kitVersion: suiteOption?.dataset.kitVersion || '',
-        testId: isResult ? testId : '',
-        testName: isResult ? testName : '',
-        outcome: isResult ? (safeReference(chosen?.result) || outcome.value) : '',
-        resultTime,
-        feedbackTime,
-        expected: $('feedback-expected').value.trim(),
-        actual: $('feedback-actual').value.trim(),
-        identity,
-        name,
-        email,
-        publishContact: identity === 'named' && $('feedback-contact-public').checked
-      }
+      identity,
+      name,
+      email,
+      publishContact: identity === 'named' && $('feedback-contact-public').checked
     };
   }
 
@@ -316,50 +287,53 @@
   $('feedback-load').addEventListener('click', loadSession);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const draft = await report();
-    if (!draft) return;
+    const payload = report();
+    if (!payload) return;
+    const issueLink = $('feedback-issue');
+    // The GitHub fallback carries only text the server has checked and rendered, so
+    // it exists only after a successful preview.
+    activeDraft = null;
+    issueLink.hidden = true;
+    issueLink.href = 'https://github.com/hl7au/au-fhir-inferno/issues/new';
     $('feedback-form-status').textContent = '';
+    let preview;
     try {
       const response = await fetch('/feedback/api/preview', {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(draft.payload)
+        body: JSON.stringify(payload)
       });
-      const preview = await response.json();
+      preview = await response.json();
       if (!response.ok) {
         $('feedback-form-status').textContent = preview.error || 'Review the report details and try again.';
         return;
       }
-      draft.subject = preview.title;
-      draft.context = preview.context;
-      draft.expected = preview.expected;
-      draft.actual = preview.actual;
-      draft.reporter = preview.reporter;
     } catch (_error) {
-      intakeEnabled = false;
-      $('feedback-form-status').textContent = 'The preview service is unavailable. Review the draft carefully before using GitHub.';
+      $('feedback-form-status').textContent =
+        'The preview service is unavailable, so the report cannot be checked. Please try again later.';
+      return;
     }
-    activeDraft = draft;
-    $('feedback-subject').value = draft.subject;
-    $('feedback-context').value = draft.context;
-    $('feedback-review-expected').value = draft.expected;
-    $('feedback-review-actual').value = draft.actual;
-    $('feedback-review-identity').value = draft.reporter;
+    if (!['title', 'context', 'expected', 'actual', 'reporter', 'body']
+      .every((field) => typeof preview?.[field] === 'string')) {
+      $('feedback-form-status').textContent = 'The preview could not be read. Please try again later.';
+      return;
+    }
+    activeDraft = payload;
+    $('feedback-subject').value = preview.title;
+    $('feedback-context').value = preview.context;
+    $('feedback-review-expected').value = preview.expected;
+    $('feedback-review-actual').value = preview.actual;
+    $('feedback-review-identity').value = preview.reporter;
     // GitHub reads issue templates from the default branch. The feedback form
     // may still be in preview, so use the documented title/body prefill here.
     const issueUrl = new URL('https://github.com/hl7au/au-fhir-inferno/issues/new');
-    issueUrl.searchParams.set('title', draft.subject);
-    issueUrl.searchParams.set('body', [
-      `**Feedback type:** ${draft.type}`,
-      `**Reporter:** ${draft.reporter}`,
-      `## Test context\n\n\`\`\`text\n${draft.context}\n\`\`\``,
-      `## What I expected\n\n${draft.expected}`,
-      `## What happened\n\n${draft.actual}`
-    ].join('\n\n'));
-    $('feedback-issue').href = issueUrl.toString();
+    issueUrl.searchParams.set('title', preview.title);
+    issueUrl.searchParams.set('body', preview.body);
+    issueLink.href = issueUrl.toString();
+    issueLink.hidden = false;
     $('feedback-submit').hidden = !intakeEnabled;
     $('feedback-submit-status').textContent = intakeEnabled ? '' :
-      'Account-free submission is not configured in this environment yet. You can still use the GitHub option.';
+      'Account-free submission is not available here just now. You can still use the GitHub option.';
     $('feedback-copy-status').textContent = '';
     form.hidden = true;
     review.hidden = false;
@@ -380,7 +354,7 @@
       const response = await fetch('/feedback/api/reports', {
         method: 'POST', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(activeDraft.payload)
+        body: JSON.stringify(activeDraft)
       });
       const answer = await response.json();
       if (!response.ok) throw new Error(answer.error || 'The report could not be posted.');
