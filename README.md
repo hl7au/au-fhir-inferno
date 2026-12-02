@@ -150,6 +150,19 @@ customize it to include the relevant Test Kits and content for your platform.
      A notice in the user interface itself prominently notes this.  You can alter this within /lib/inferno_platform_template/delete_old_sessions.rb
 
 
+## Deployment
+
+This repository builds the application image. How it is deployed on the Sparked platform
+lives elsewhere:
+
+| What | Where |
+| --- | --- |
+| The Helm chart and the docker-compose example | [hl7au/inferno-deployment](https://github.com/hl7au/inferno-deployment) |
+| Per-environment values and the Argo CD Applications | [aehrc/sparked-argo](https://github.com/aehrc/sparked-argo) (`apps/inferno-*`) |
+| The image production runs | [`deploy/prod-image.yaml`](deploy/prod-image.yaml), bumped by the prod-promotion PR; see [docs/prod-releases.md](docs/prod-releases.md) |
+| The databases and the External Secrets IAM role (Terraform) | aehrc/sparked-infrastructure, `terraform-inferno/` |
+
+
 ## License
 
 Licensed under the Apache License, Version 2.0 (the "License"); you may not use

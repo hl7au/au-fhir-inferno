@@ -1,7 +1,7 @@
 # Code owners for the prod deploy gate.
 #
 # In GitOps the merge to master IS the prod deploy, so owning the deploy surface
-# (the prod image pin, Terraform, dependencies, CI, image build) gates prod. The Helm
+# (the prod image pin, dependencies, CI, image build) gates prod. The Helm
 # chart lives in hl7au/inferno-deployment and per-environment values in
 # aehrc/sparked-argo; their reviews gate those. When the master
 # ruleset has require_code_owner_review enabled, any PR touching these paths needs an
@@ -18,6 +18,5 @@
 
 /.github/          @KyleOps @brettesler-ext
 /deploy/           @KyleOps @brettesler-ext
-/infra/            @KyleOps @brettesler-ext
 /Dockerfile        @KyleOps @brettesler-ext
 /Gemfile*          @KyleOps @brettesler-ext
