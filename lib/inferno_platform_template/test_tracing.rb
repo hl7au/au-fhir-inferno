@@ -37,8 +37,8 @@
 # aggregate by them:
 #   { span.inferno.test_run_id = "..." } | quantile_over_time(duration, .95) by (span.inferno.group_id)
 if ENV['OTEL_EXPORTER_OTLP_ENDPOINT']
-  require 'digest'
   require 'inferno/test_runner'
+  require_relative 'feedback_reference'
 
   module PerTestTraceRoot
     SPAN_NAME = 'inferno.test'.freeze
@@ -150,12 +150,11 @@ if ENV['OTEL_EXPORTER_OTLP_ENDPOINT']
       nil
     end
 
-    # Public reports use this one-way reference to locate the private traces.
-    # Inferno session IDs are 64-bit random; never put the raw ID in a public issue.
+    # Public reports use this one-way reference to locate the private traces; never put
+    # the raw session ID in a public issue. The derivation is deliberately slow and
+    # memoised per session, so only the first span of a session pays for it.
     def feedback_ref
-      return if test_session.id.nil?
-
-      "fb-#{Digest::SHA256.hexdigest("au-inferno-feedback:v1:#{test_session.id}")[0, 24]}"
+      InfernoPlatformTemplate::FeedbackReference.for(test_session.id)
     end
 
     def annotate_test_result(span, result)

@@ -5,6 +5,7 @@ require 'digest'
 require 'net/http'
 require 'redis-client'
 require 'time'
+require_relative 'feedback_reference'
 
 module InfernoPlatformTemplate
   class FeedbackIntake
@@ -122,7 +123,7 @@ module InfernoPlatformTemplate
         "Outcome: #{kind == 'result' ? outcome : 'Not applicable'}",
         "Result time (UTC): #{kind == 'result' ? (result_time || 'Not available') : 'Not applicable'}",
         "Feedback time (UTC): #{feedback_time}",
-        "Feedback reference: #{session_id ? "fb-#{Digest::SHA256.hexdigest("au-inferno-feedback:v1:#{session_id}")[0, 24]}" : 'Not available'}"
+        "Feedback reference: #{FeedbackReference.for(session_id) || 'Not available'}"
       ]
       reporter = identity == 'anonymous' ? 'Anonymous community member' :
         [name, (email.empty? ? nil : "Contact email (public): #{email}")].compact.join("\n")

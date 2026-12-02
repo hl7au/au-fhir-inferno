@@ -24,21 +24,35 @@ the draft on this site. The issue editor requires GitHub sign-in.
 
 ## Trace correlation
 
-The browser and the worker compute the same reference:
+The server derives the reference; the browser never computes it and takes it
+only from the intake's preview response. The web intake and the worker share
+one implementation (`lib/inferno_platform_template/feedback_reference.rb`):
 
 ```
-fb- + first 24 hex characters of SHA-256("au-inferno-feedback:v1:" + session_id)
+fb2- + hex(PBKDF2-HMAC-SHA256(password: session_id,
+                              salt: "au-inferno-feedback:v2",
+                              iterations: 600000, length: 12 bytes))
 ```
 
-Inferno Core generates session IDs from 64 random bits. This one-way reference
-lets maintainers search Grafana/Tempo for `inferno.feedback_ref` without making
-the session URL reconstructable from the public issue. The worker adds it to
-per-test, persistence and Sidekiq run spans alongside the existing private
-`inferno.test_session_id`, `inferno.test_run_id` and `inferno.test_id` attributes.
-Search by feedback reference, then narrow by test ID and result time. Per-test
-spans are separate traces. A reference works only for traces created after this
-instrumentation is deployed and while Tempo retains them. Session rows may be
-purged independently; the public issue remains useful as a problem report.
+Inferno Core generates session IDs from 64 random bits, and its API is
+unauthenticated: anyone holding a session ID can read that session's requests,
+bearer tokens included. A fast hash of the ID would let one offline search test
+every published reference at once, so the derivation is deliberately slow
+(about 63 ms on an Apple M2 Pro core when chosen) while staying deterministic,
+which means the web and worker processes agree without a shared secret. Each
+process memoises recent references, so the worker pays the cost once per
+session. The earlier `fb-` (SHA-256) references are no
+longer produced; traces recorded with them keep that value.
+
+This one-way reference lets maintainers search Grafana/Tempo for
+`inferno.feedback_ref` without making the session URL reconstructable from the
+public issue. The worker adds it to per-test, persistence and Sidekiq run spans
+alongside the existing private `inferno.test_session_id`, `inferno.test_run_id`
+and `inferno.test_id` attributes. Search by feedback reference, then narrow by
+test ID and result time. Per-test spans are separate traces. A reference works
+only for traces created after this instrumentation is deployed and while Tempo
+retains them. Session rows may be purged independently; the public issue
+remains useful as a problem report.
 
 The client reads Inferno's result response, which can contain inputs, outputs,
 messages and request summaries, but keeps only allowlisted scalar fields. Test

@@ -129,14 +129,6 @@
       : '';
   }
 
-  async function feedbackRef(sessionId) {
-    if (!sessionId || !window.crypto?.subtle) return '';
-    const bytes = new TextEncoder().encode('au-inferno-feedback:v1:' + sessionId);
-    const digest = await window.crypto.subtle.digest('SHA-256', bytes);
-    return 'fb-' + Array.from(new Uint8Array(digest)).slice(0, 12)
-      .map((byte) => byte.toString(16).padStart(2, '0')).join('');
-  }
-
   async function loadSession() {
     const sequence = ++loadSequence;
     const id = session.value.trim();
@@ -256,7 +248,6 @@
       : 'AU Inferno general feedback';
     const resultTime = isResult ? safeTime(chosen?.created_at) : '';
     const feedbackTime = new Date().toISOString();
-    const feedbackReference = await feedbackRef(reference);
     const reporter = identity === 'named'
       ? [name, email && `Contact email (public): ${email}`].filter(Boolean).join('\n')
       : 'Anonymous community member';
@@ -270,7 +261,8 @@
       `Outcome: ${isResult ? (safeReference(chosen?.result) || outcome.value) : 'Not applicable'}`,
       `Result time (UTC): ${isResult ? (resultTime || 'Not available') : 'Not applicable'}`,
       `Feedback time (UTC): ${feedbackTime}`,
-      `Feedback reference: ${feedbackReference || 'Not available'}`
+      // The server derives the reference; it arrives with the preview.
+      'Feedback reference: Not available'
     ];
     return {
       subject,
