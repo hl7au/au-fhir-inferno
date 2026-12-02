@@ -230,6 +230,13 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     expect(request.post(described_class::PREVIEW_PATH, headers.merge(input: invalid)).status).to eq(422)
   end
 
+  it 'leaves errors from the rest of the application alone' do
+    failing = described_class.new(->(_env) { raise ArgumentError, 'downstream' }, token: 'test-token',
+                                                                                  issue_client: issue_client,
+                                                                                  limiter: limiter)
+    expect { Rack::MockRequest.new(failing).get('/suites/anything') }.to raise_error(ArgumentError, 'downstream')
+  end
+
   it 'maps TLS and protocol errors from GitHub to a 502 without leaking the token' do
     stub_request(:post, 'https://api.github.com/repos/hl7au/au-fhir-inferno/issues').to_raise(OpenSSL::SSL::SSLError)
     client = described_class::GitHubIssueClient.new('test-token')

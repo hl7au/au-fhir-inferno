@@ -34,6 +34,20 @@ module InfernoPlatformTemplate
       request = Rack::Request.new(env)
       return json(200, enabled: submissions_enabled?) if request.get? && request.path == CONFIG_PATH
       return @app.call(env) unless [PATH, PREVIEW_PATH].include?(request.path)
+
+      handle(request)
+    end
+
+    class InvalidReport < StandardError; end
+
+    TOO_MANY = 'Too many reports just now. Please try again later or use GitHub directly.'.freeze
+    PAUSED = 'Account-free feedback is paused just now. You can still post this report through GitHub.'.freeze
+
+    private
+
+    # Only the intake's own requests reach these rescues; everything else passes
+    # through call to the next app untouched.
+    def handle(request)
       return json(405, error: 'Method not allowed') unless request.post?
       return json(503, error: 'Anonymous submission is not configured here yet.') if request.path == PATH && !@issue_client
       return json(403, error: 'Open this form on the Inferno site to submit feedback.') unless same_origin?(request)
@@ -73,13 +87,6 @@ module InfernoPlatformTemplate
       warn "Feedback intake failed: #{e.class}"
       json(500, error: 'The report could not be processed. Please try again later or use GitHub directly.')
     end
-
-    class InvalidReport < StandardError; end
-
-    TOO_MANY = 'Too many reports just now. Please try again later or use GitHub directly.'.freeze
-    PAUSED = 'Account-free feedback is paused just now. You can still post this report through GitHub.'.freeze
-
-    private
 
     # Off without a token, and while a maintainer has set the moderation switch
     # (feedback:disabled in Redis). If Redis cannot answer, the button stays hidden.
