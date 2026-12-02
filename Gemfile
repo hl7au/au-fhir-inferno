@@ -23,7 +23,7 @@ eval_gemfile 'Gemfile.common'
 # needs inferno_suite_generator c6d1a90 or later (Gemfile.common).
 gem 'au_core_test_kit', '~> 1.5.0'
 
-# Released AU PS test kit (published on RubyGems by hl7au). '~> 1.0.1' means
-# >= 1.0.1, < 1.1.0; Gemfile.lock pins the exact version. 1.0.1 is the first release
-# without the 'inferno_core ~> 1.0.6' cap, so it is the floor for the 1.4.x line.
-gem 'au_ps_inferno', '~> 1.0.1'
+# Released AU PS test kit (published on RubyGems by hl7au). '~> 1.1.0' means
+# >= 1.1.0, < 1.2.0; Gemfile.lock pins the exact version. 1.1.0 adds the AU PS
+# 1.1.0-draft suite (au_ps_v110_draft) alongside au_ps_v100 and allows inferno_core 1.6.
+gem 'au_ps_inferno', '~> 1.1.0'
