@@ -38,6 +38,7 @@
 #   { span.inferno.test_run_id = "..." } | quantile_over_time(duration, .95) by (span.inferno.group_id)
 if ENV['OTEL_EXPORTER_OTLP_ENDPOINT']
   require 'inferno/test_runner'
+  require_relative 'feedback_reference'
 
   module PerTestTraceRoot
     SPAN_NAME = 'inferno.test'.freeze
@@ -106,6 +107,7 @@ if ENV['OTEL_EXPORTER_OTLP_ENDPOINT']
     def persist_span_attributes(params)
       {
         'inferno.test_session_id' => test_session.id,
+        'inferno.feedback_ref' => feedback_ref,
         'inferno.test_run_id' => test_run.id,
         'inferno.suite_id' => test_session.test_suite_id,
         'inferno.test_id' => params[:test_id],
@@ -119,6 +121,7 @@ if ENV['OTEL_EXPORTER_OTLP_ENDPOINT']
       {
         'inferno.test_run_id' => test_run.id,
         'inferno.test_session_id' => test_session.id,
+        'inferno.feedback_ref' => feedback_ref,
         'inferno.suite_id' => test_session.test_suite_id
       }.compact
     end
@@ -127,6 +130,7 @@ if ENV['OTEL_EXPORTER_OTLP_ENDPOINT']
       {
         'inferno.test_run_id' => test_run.id,
         'inferno.test_session_id' => test_session.id,
+        'inferno.feedback_ref' => feedback_ref,
         'inferno.test_id' => test.id,
         # short_id is the label the Inferno UI shows ("1.2.03"), so it is what a user reads
         # back to you when reporting a slow test.
@@ -144,6 +148,13 @@ if ENV['OTEL_EXPORTER_OTLP_ENDPOINT']
       test.suite&.id
     rescue StandardError
       nil
+    end
+
+    # Public reports use this one-way reference to locate the private traces; never put
+    # the raw session ID in a public issue. The derivation is deliberately slow and
+    # memoised per session, so only the first span of a session pays for it.
+    def feedback_ref
+      InfernoPlatformTemplate::FeedbackReference.for(test_session.id)
     end
 
     def annotate_test_result(span, result)

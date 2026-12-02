@@ -24,6 +24,19 @@ env:
 jobs:
   quality-control:
     runs-on: ubuntu-latest
+    # A real Redis for the feedback limiter's Lua script specs, which are skipped
+    # without FEEDBACK_TEST_REDIS_URL. The atomic limits are the public intake's abuse
+    # defence, so they run on every PR rather than only on a developer's machine.
+    services:
+      redis:
+        image: redis:8.12.0-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -76,4 +89,5 @@ jobs:
       - name: RSpec
         env:
           APP_ENV: test
+          FEEDBACK_TEST_REDIS_URL: redis://localhost:6379/15
         run: bundle exec rake spec
