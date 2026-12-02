@@ -43,7 +43,7 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
       expect(title).to eq('AU Inferno result feedback: 1.1.02 FHIR Server supports the conformance interaction')
       expect(body).to include("## Reporter\n\n```text\nAnonymous community member\n```")
       expect(body).to include('Test ID: au_core_v200-capability_statement-test')
-      expect(body).to include('Feedback reference: fb2-b28f04965bb79d1e60ff0ad1')
+      expect(body).to include('Feedback reference: fb2-6263891298eee7b0a0c5c28a')
       expect(body).to include('A clearer explanation.')
       expect(body).not_to include(session_id)
       'https://github.com/hl7au/au-fhir-inferno/issues/123'

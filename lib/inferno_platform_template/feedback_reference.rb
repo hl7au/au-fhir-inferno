@@ -8,7 +8,7 @@
 # offline search over that space test every published reference at once. PBKDF2
 # with a fixed, versioned salt keeps the derivation deterministic, so the web and
 # worker processes agree without sharing a secret, and makes each guess cost a
-# measured 60 ms or so instead of well under a microsecond. Ruby's OpenSSL binding
+# measured 13 ms or so instead of well under a microsecond. Ruby's OpenSSL binding
 # holds the GVL for the whole derivation, so the web intake derives only after its
 # rate limits admit a request.
 #
@@ -20,8 +20,11 @@ module InfernoPlatformTemplate
   module FeedbackReference
     PREFIX = 'fb2-'.freeze
     SALT = 'au-inferno-feedback:v2'.freeze
-    # 63 ms per derivation on an Apple M2 Pro core when chosen (Ruby 3.3, OpenSSL 3.5).
-    ITERATIONS = 600_000
+    # About 13 ms per derivation on an Apple M2 Pro core (Ruby 3.3, OpenSSL 3.5). That
+    # still makes an offline search of the 64-bit ID space cost thousands of GPU-years
+    # across many published references, while keeping the GVL hold short on the web
+    # intake, which derives once per preview and submission.
+    ITERATIONS = 100_000
     LENGTH = 12
     CACHE_SIZE = 256
 

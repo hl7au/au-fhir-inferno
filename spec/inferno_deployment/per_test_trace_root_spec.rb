@@ -100,7 +100,7 @@ RSpec.describe PerTestTraceRoot do
     end
 
     it 'adds a public feedback reference without exposing the session id in it' do
-      expect(attributes['inferno.feedback_ref']).to eq('fb2-b28f04965bb79d1e60ff0ad1')
+      expect(attributes['inferno.feedback_ref']).to eq('fb2-6263891298eee7b0a0c5c28a')
       expect(attributes['inferno.feedback_ref'])
         .to eq(InfernoPlatformTemplate::FeedbackReference.for('session-uuid'))
       expect(attributes['inferno.feedback_ref']).to_not include('session-uuid')

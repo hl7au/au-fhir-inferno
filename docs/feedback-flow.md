@@ -49,14 +49,14 @@ one implementation (`lib/inferno_platform_template/feedback_reference.rb`):
 ```
 fb2- + hex(PBKDF2-HMAC-SHA256(password: session_id,
                               salt: "au-inferno-feedback:v2",
-                              iterations: 600000, length: 12 bytes))
+                              iterations: 100000, length: 12 bytes))
 ```
 
 Inferno Core generates session IDs from 64 random bits, and its API is
 unauthenticated: anyone holding a session ID can read that session's requests,
 bearer tokens included. A fast hash of the ID would let one offline search test
 every published reference at once, so the derivation is deliberately slow
-(about 63 ms on an Apple M2 Pro core when chosen) while staying deterministic,
+(about 13 ms per derivation on an Apple M2 Pro core, which still puts an offline search of the 64-bit space at thousands of GPU-years even across many published references) while staying deterministic,
 which means the web and worker processes agree without a shared secret. Each
 process memoises recent references, so the worker pays the cost once per
 session. The earlier `fb-` (SHA-256) references are no

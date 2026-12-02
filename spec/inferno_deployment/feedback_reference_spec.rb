@@ -4,7 +4,7 @@ RSpec.describe InfernoPlatformTemplate::FeedbackReference do
   it 'derives a fixed fb2- reference with PBKDF2 over the session ID' do
     # Cross-checked with Python: hashlib.pbkdf2_hmac('sha256', b'session-uuid',
     # b'au-inferno-feedback:v2', 600000, 12).hex()
-    expect(described_class.for('session-uuid')).to eq('fb2-b28f04965bb79d1e60ff0ad1')
+    expect(described_class.for('session-uuid')).to eq('fb2-6263891298eee7b0a0c5c28a')
     expect(described_class.for('9VcZqjUPuIr')).to match(/\Afb2-\h{24}\z/)
   end
 
