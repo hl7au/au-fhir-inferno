@@ -30,7 +30,7 @@ quick_links:
     link_href: '/test-kits/au-core'
   - title: AU PS Test Kit
     description: >
-      Validate a patient summary document against AU PS 1.0.0. Paste a Bundle, fetch one from your server, or have Inferno call $summary.
+      Validate a patient summary document against AU PS 1.0.0 or 1.1.0-draft. Paste a Bundle, fetch one from your server, or have Inferno call $summary.
     link_text: Start Testing
     link_href: '/test-kits/au-ps'
 
