@@ -100,7 +100,7 @@
   }
 
   function resultLabel(item) {
-    const name = [item.number, item.title].filter(Boolean).join(' — ') || item.test_id;
+    const name = [item.number, item.title].filter(Boolean).join(' ') || item.test_id;
     const outcome = { pass: 'Passed', fail: 'Failed', error: 'Error', skip: 'Skipped', omit: 'Omitted',
       cancel: 'Cancelled', wait: 'Waiting' }[item.result]
       || 'Other outcome';
@@ -231,7 +231,7 @@
     const testId = test.value.trim();
     const suiteOption = suite.selectedOptions[0];
     const suiteId = suite.value;
-    const testName = chosen ? [chosen.number, chosen.title].filter(Boolean).join(' — ') : '';
+    const testName = chosen ? [chosen.number, chosen.title].filter(Boolean).join(' ') : '';
     if (reference && (reference.length > 100 || !validReference(reference))) {
       session.setCustomValidity('Use only letters, numbers, hyphens and underscores.');
       session.reportValidity();

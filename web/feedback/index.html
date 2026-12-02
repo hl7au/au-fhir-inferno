@@ -35,7 +35,7 @@ title: Give feedback
       {% for kit in site.test_kits %}
         {% for suite in kit.suites %}
       <option value="{{ suite.id | escape }}" data-kit="{{ kit.title | escape }}"
-              data-kit-version="{{ kit.version | escape }}">{{ suite.title | escape }} — {{ kit.title | escape }}</option>
+              data-kit-version="{{ kit.version | escape }}">{{ suite.title | escape }} ({{ kit.title | escape }})</option>
         {% endfor %}
       {% endfor %}
     </select>

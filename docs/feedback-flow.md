@@ -53,22 +53,33 @@ do not become available to GitHub until they reach the default branch.
 
 ## Account-free intake configuration
 
-The web pod needs a GitHub token that can create issues in
-`hl7au/au-fhir-inferno`: preferably a fine-grained repository token with
-**Issues: write**, or, when the reporter is an outside collaborator who
-cannot select `hl7au` as resource owner, a classic token with only the
-`public_repo` scope. Classic tokens have broader access to public
-repositories, so use a dedicated identity if available. Put the token in a
-Kubernetes Secret named
-`inferno-feedback-github`, under the key `token`, in each environment's
-namespace. Restart `inferno-app` after first provisioning. Do not put the
-token in chart values, the image, browser code, or issue text. In dev/prod,
-the existing AWS Secrets Manager integration can instead sync a JSON secret
-with a `token` property: set `externalSecrets.feedbackSecretArn` to its name or
-ARN and give the External Secrets role read access. Do not place a GitHub
-credential in pull request preview namespaces, which run PR supplied chart and
-application code. Without the Secret, the account-free button stays hidden and
-the GitHub fallback remains available.
+The web pod reads the token from `FEEDBACK_GITHUB_TOKEN`. It needs a GitHub
+token that can create issues in `hl7au/au-fhir-inferno`: preferably a
+fine-grained repository token with **Issues: write**, or, when the token owner
+is an outside collaborator who cannot select `hl7au` as resource owner, a
+classic token with only the `public_repo` scope. Classic tokens have broader
+access to public repositories, so use a dedicated identity if available. Do not
+put the token in chart values, the image, browser code, or issue text. Without
+the variable, the account-free button stays hidden and the GitHub fallback
+remains available.
+
+Where each part lives:
+
+- **Chart** (hl7au/inferno-deployment, chart 0.3.0 or later): generic
+  `inferno.extraEnv` adds the variable to the web container, and
+  `externalSecrets.extraSecrets` syncs further secrets through the chart's
+  existing store. Nothing in the chart names this feature.
+- **Values** (aehrc/sparked-argo `apps/inferno-dev/values.yaml` and
+  `apps/inferno-prod/values.yaml`): an extra secret `inferno-feedback-github`
+  reading the `token` property of the AWS Secrets Manager secret
+  `sparked/inferno/feedback-github`, and an `extraEnv` entry referencing it
+  with `optional: true`, so a missing secret never blocks a rollout.
+- **IAM** (aehrc/sparked-infrastructure `terraform-inferno/irsa.tf`): the
+  per-environment External Secrets role may read that one secret.
+
+Env-injected secrets are read at pod start, so restart `inferno-app` after the
+secret first syncs or rotates. Do not place a GitHub credential in pull request
+preview namespaces, which run PR supplied chart and application code.
 
 The intake validates typed fields and same-origin requests, caps request size,
 uses a bot trap, and applies Redis-backed limits of 20 reports per IP and 100
@@ -88,7 +99,7 @@ early discussion; link its public topic from the issue when it informs the fix.
 ## Local extension pattern and upstream improvement
 
 The result action is a small adapter loaded by the platform banner. It attaches
-to Inferno Core 1.4.3's `data-testid="...-detail"` element when a test expands,
+to Inferno Core's `data-testid="...-detail"` element (checked on 1.6.0) when a test expands,
 outside the test kit gems and without a UI fork. It passes only the session and
 test/result IDs to the same-origin page; no message text or FHIR data is copied. This
 is a private DOM detail, so the suite footer link and searchable picker remain

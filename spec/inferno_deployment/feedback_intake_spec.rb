@@ -12,7 +12,7 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
       type: 'result', website: '', sessionId: session_id, suiteId: 'au_core_v200',
       suiteVersion: '1.4.6', kitVersion: '1.4.6',
       testId: 'au_core_v200-capability_statement-test',
-      testName: '1.1.02 — FHIR Server supports the conformance interaction',
+      testName: '1.1.02 FHIR Server supports the conformance interaction',
       outcome: 'fail', resultTime: '2026-09-25T02:36:58.561+00:00',
       feedbackTime: '2026-09-25T03:03:37.440Z',
       expected: 'A clearer explanation.', actual: 'The result was confusing.',
@@ -37,7 +37,7 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
 
   it 'creates a public issue without a GitHub login or raw session data' do
     expect(issue_client).to receive(:create) do |title:, body:|
-      expect(title).to eq('AU Inferno result feedback: 1.1.02 — FHIR Server supports the conformance interaction')
+      expect(title).to eq('AU Inferno result feedback: 1.1.02 FHIR Server supports the conformance interaction')
       expect(body).to include('Reporter:** Anonymous community member')
       expect(body).to include('Test ID: au_core_v200-capability_statement-test')
       expect(body).to include('Feedback reference: fb-cbbda06044deb94958ff5bb9')

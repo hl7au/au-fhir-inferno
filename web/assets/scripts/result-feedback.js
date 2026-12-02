@@ -1,5 +1,5 @@
-/* A small adapter for Inferno Core 1.4.3's test detail hooks. Keep the
- * session footer link as the fallback if Core changes this markup. */
+/* A small adapter for Inferno Core's test detail hooks (checked on 1.6.0).
+ * Keep the session footer link as the fallback if Core changes this markup. */
 (function () {
   'use strict';
 
