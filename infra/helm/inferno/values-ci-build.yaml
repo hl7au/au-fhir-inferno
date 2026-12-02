@@ -21,7 +21,7 @@ inferno:
   # Seed only. The inferno-ci-build Application lists image-values.yaml last, and Image
   # Updater owns that file.
   imageUrl: ghcr.io/hl7au/au-fhir-inferno:ci-build-seed
-  validatorImageUri: markiantorno/validator-wrapper:1.0.78
+  validatorImageUri: markiantorno/validator-wrapper:1.0.86
   # The one environment that registers the kits' CI-build suites.
   ciBuildSuites: true
   # Left empty on purpose: this environment runs the CI-build suites itself, so its kit

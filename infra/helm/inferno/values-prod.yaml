@@ -21,24 +21,16 @@ inferno:
   # redirects onto the request's hostname.
   host: "https://inferno.hl7.org.au"
   usesWrapper: true
-  # HELD AT 1.0.78. Prod stays pinned (never :latest) so promotions are explicit, but
-  # this pin is now a deliberate hold rather than a lag: do not advance it without
-  # reading docs/issues/validator-wrapper-1079-terminology-regression.md.
-  #
-  # 1.0.79 upgrades org.hl7.fhir.core 6.9.7 -> 6.9.11, which replaces the terminology
-  # cache-id protocol: the client probes for a server-advertised $cache-control
-  # operation and, when absent, stops sending cache ids rather than falling back to the
-  # old client-generated ones. tx.dev.hl7.org.au is Ontoserver 6.25.2 and does not
-  # advertise $cache-control, so from 1.0.79 server-side terminology caching is off for
-  # us. Measured conc=10 mean on one node: 1.0.78 2.58s, 1.0.79 4.82s, 1.0.81 4.91s,
-  # confirmed by a full version crossover across two node types.
-  #
-  # Retained rationale for being on 1.0.78 rather than older: it carries the
-  # ReentrantLock + 5-min cooldown around the heap-pressure engine reload that 1.0.68
-  # lacked (1.0.68 rebuilt the whole ValidationService, wiping the session cache, on ANY
-  # request seeing free heap under the ~238MB default threshold, with no cooldown).
-  # VALIDATOR_OPTIMIZATION.md §10 now pins that threshold to 10MB outright.
-  validatorImageUri: markiantorno/validator-wrapper:1.0.78
+  # 1.0.86 (org.hl7.fhir.core 7.0.3). Prod stays pinned (never :latest) so promotions are
+  # explicit. The 1.0.78 hold is lifted: core 7.0.3 still sends no terminology cache id
+  # to Ontoserver (tx.dev does not advertise $cache-control), but it makes no
+  # terminology calls after a session's first validation, and it measured faster than
+  # 1.0.78 with identical AU Core results and about half the retained heap
+  # (docs/issues/validator-wrapper-1079-terminology-regression.md, section 6). The
+  # image's start command carries -XX:-UseBASE64Intrinsics; validator.javaOpts
+  # (JAVA_TOOL_OPTIONS) adds to it rather than replacing it. Rollback: 1.0.78, with
+  # validator.javaOpts "-Xmx6g -XX:-UseBASE64Intrinsics" to keep that mitigation.
+  validatorImageUri: markiantorno/validator-wrapper:1.0.86
 
 autoscaling:
   enabled: true

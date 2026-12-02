@@ -58,11 +58,9 @@ services:
       interval: 5s
       retries: 20
 
-  # The HL7 FHIR validator behind an HTTP API. Held at 1.0.78, the version the hosted
-  # Inferno runs: from 1.0.79 the validator stops using server-side terminology caching
-  # with Ontoserver, which tx.dev.hl7.org.au runs, and validation takes about twice as long.
+  # The HL7 FHIR validator behind an HTTP API, at the version the hosted Inferno runs.
   inferno-validator:
-    image: markiantorno/validator-wrapper:1.0.78@sha256:b9f57a504a19295637ecc43023ad840573df7f6e3bdc62c5da0723321a06ffe8
+    image: markiantorno/validator-wrapper:1.0.86@sha256:1d675602579cf2b0224cc17cfc2714b90d3bf27087c141abba198ef814eabc62
     platform: linux/amd64
     environment:
       SESSION_CACHE_DURATION: "-1"
