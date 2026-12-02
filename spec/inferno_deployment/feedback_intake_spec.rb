@@ -279,6 +279,17 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     expect(response.body).not_to include('test-token')
   end
 
+  it 'posts to another repository only when configured with a valid owner/name' do
+    url = 'https://github.com/example-owner/feedback-sandbox/issues/7'
+    stub = stub_request(:post, 'https://api.github.com/repos/example-owner/feedback-sandbox/issues')
+           .to_return(status: 201, body: JSON.generate(html_url: url))
+    client = described_class::GitHubIssueClient.new('test-token', repository: 'example-owner/feedback-sandbox')
+    expect(client.create(title: 't', body: 'b')).to eq(url)
+    expect(stub).to have_been_requested
+    expect { described_class::GitHubIssueClient.new('t', repository: 'evil/../x/y') }.to raise_error(ArgumentError)
+    expect(described_class::GitHubIssueClient.new('t').repository).to eq('hl7au/au-fhir-inferno')
+  end
+
   it 'sends only title and body to the GitHub issue endpoint' do
     url = 'https://github.com/hl7au/au-fhir-inferno/issues/125'
     stub = stub_request(:post, 'https://api.github.com/repos/hl7au/au-fhir-inferno/issues')

@@ -346,20 +346,30 @@ module InfernoPlatformTemplate
     class GitHubIssueClient
       class Failure < StandardError; end
 
-      URL = URI('https://api.github.com/repos/hl7au/au-fhir-inferno/issues')
+      DEFAULT_REPOSITORY = 'hl7au/au-fhir-inferno'.freeze
+      REPOSITORY = %r{\A[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}\z}
 
-      def initialize(token)
+      attr_reader :repository
+
+      # FEEDBACK_GITHUB_REPOSITORY points the intake at another repository, for a live
+      # test against a throwaway repository or a fork. Production leaves it unset.
+      def initialize(token, repository: ENV.fetch('FEEDBACK_GITHUB_REPOSITORY', DEFAULT_REPOSITORY))
+        raise ArgumentError, 'FEEDBACK_GITHUB_REPOSITORY must be owner/name' unless repository.to_s.match?(REPOSITORY)
+
         @token = token
+        @repository = repository
+        @url = URI("https://api.github.com/repos/#{repository}/issues")
+        @issue_url = %r{\Ahttps://github\.com/#{Regexp.escape(repository)}/issues/\d+\z}
       end
 
       def create(title:, body:)
-        request = Net::HTTP::Post.new(URL)
+        request = Net::HTTP::Post.new(@url)
         request['Accept'] = 'application/vnd.github+json'
         request['Authorization'] = "Bearer #{@token}"
         request['User-Agent'] = 'au-inferno-feedback'
         request['X-GitHub-Api-Version'] = '2026-03-10'
         request.body = JSON.generate(title: title, body: body)
-        response = Net::HTTP.start(URL.host, URL.port, use_ssl: true, open_timeout: 3, read_timeout: 8) do |http|
+        response = Net::HTTP.start(@url.host, @url.port, use_ssl: true, open_timeout: 3, read_timeout: 8) do |http|
           http.request(request)
         end
         unless response.code == '201'
@@ -369,7 +379,7 @@ module InfernoPlatformTemplate
         end
 
         url = JSON.parse(response.body)['html_url']
-        raise Failure unless url.is_a?(String) && url.match?(%r{\Ahttps://github\.com/hl7au/au-fhir-inferno/issues/\d+\z})
+        raise Failure unless url.is_a?(String) && url.match?(@issue_url)
 
         url
       rescue Failure

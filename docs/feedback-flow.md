@@ -130,6 +130,15 @@ issue author; the issue body states whether the reporter chose anonymous or
 public attribution. These simple controls favour low friction. Monitor abuse
 and add a silent challenge only if the limits prove insufficient.
 
+### Live test
+
+`FEEDBACK_GITHUB_REPOSITORY` (owner/name, default `hl7au/au-fhir-inferno`) points
+the intake at another repository. To exercise the real posting path without a
+deployment, run `scripts/feedback-live-test.rb` (usage in its header) with a
+token scoped to a throwaway repository: it posts one synthetic report through the
+intake and refuses any `hl7au/` repository. Never post a test issue to an hl7au
+repository.
+
 ### Moderation
 
 Someone must watch new issues while the form is promoted (during an event in
