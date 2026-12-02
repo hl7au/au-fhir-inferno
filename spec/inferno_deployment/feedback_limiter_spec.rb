@@ -54,10 +54,12 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake::RedisLimiter do
     end
   end
 
-  it 'allows previews up to the per-source limit and reads the moderation switch' do
-    fake_redis.reply = described_class::PREVIEWS_PER_HOUR
+  it 'maps the preview script result and reads the moderation switch' do
+    fake_redis.reply = 1
     expect(limiter.preview_allowed?('203.0.113.7', now: now)).to be(true)
-    fake_redis.reply = described_class::PREVIEWS_PER_HOUR + 1
+    expect(fake_redis.calls.last[3..4]).to eq(["feedback:preview:#{Digest::SHA256.hexdigest('203.0.113.7')[0, 24]}:#{now.to_i / 3600}",
+                                               "feedback:preview-all:#{now.to_i / 3600}"])
+    fake_redis.reply = 0
     expect(limiter.preview_allowed?('203.0.113.7', now: now)).to be(false)
     fake_redis.reply = 1
     expect(limiter.disabled?).to be(true)
@@ -105,6 +107,14 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake::RedisLimiter do
       redis.call('SET', "feedback:day:#{day}", 300)
       expect(limiter.admit('203.0.113.9', now: now)).to eq(:global_limited)
       expect(total("feedback:day:#{day}")).to eq(300)
+    end
+
+    it 'caps previews per source and across all sources' do
+      results = Array.new(described_class::PREVIEWS_PER_HOUR + 1) { limiter.preview_allowed?('203.0.113.11', now: now) }
+      expect(results.count(true)).to eq(described_class::PREVIEWS_PER_HOUR)
+      expect(total("feedback:preview-all:#{hour}")).to eq(described_class::PREVIEWS_PER_HOUR)
+      redis.call('SET', "feedback:preview-all:#{hour}", described_class::ALL_PREVIEWS_PER_HOUR)
+      expect(limiter.preview_allowed?('203.0.113.12', now: now)).to be(false)
     end
 
     it 'refuses every report while the moderation switch is set' do

@@ -180,6 +180,31 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     it 'checks free text even when no session ID is supplied' do
       expect(submit(report.merge(sessionId: '', actual: scheme_less)).status).to eq(422)
     end
+
+    it 'accepts lowercase prose that only looks like a path' do
+      expect(preview_status(report.merge(actual: 'The test suites/groups/tests layout is confusing.'))).to eq(200)
+    end
+
+    it 'refuses a test ID that does not belong to the chosen suite' do
+      expect(preview_status(report.merge(sessionId: '', testId: 'Ab12Cd34Ef5'))).to eq(422)
+      expect(preview_status(report.merge(testId: 'au_ps_v100-some_test'))).to eq(422)
+    end
+
+    it 'refuses the supplied session ID inside a structured field' do
+      expect(preview_status(report.merge(testId: "au_core_v200-#{session_id}"))).to eq(422)
+    end
+
+    it 'drops a version that is not release-shaped' do
+      preview = JSON.parse(submit(report.merge(kitVersion: 'Ab12Cd34Ef5'), path: described_class::PREVIEW_PATH).body)
+      expect(preview['context']).to include('Test kit version: Not available')
+      expect(preview['context']).not_to include('Ab12Cd34Ef5')
+    end
+  end
+
+  it 'leaves no blank reporter line when only an email is given' do
+    payload = report.merge(identity: 'named', name: '', email: 'pat@example.org', publishContact: true)
+    preview = JSON.parse(submit(payload, path: described_class::PREVIEW_PATH).body)
+    expect(preview['reporter']).to eq('Contact email (public): pat@example.org')
   end
 
   it 'enforces the shared rate limit before creating an issue' do

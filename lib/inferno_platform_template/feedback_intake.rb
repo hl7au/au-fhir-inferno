@@ -15,11 +15,16 @@ module InfernoPlatformTemplate
     CONFIG_PATH = '/feedback/api/config'.freeze
     MAX_BODY_BYTES = 4096
     REFERENCE = /\A[A-Za-z0-9_-]{1,160}\z/
-    VERSION = /\A[A-Za-z0-9_.-]{1,80}\z/
+    # Release-shaped only (1.5.0, 1.1.0-draft): digits first, at least one dot.
+    VERSION = /\A\d+(?:\.\d+){1,3}(?:[-+][A-Za-z0-9.-]{1,40})?\z/
     OUTCOMES = %w[pass fail error skip omit cancel wait other].freeze
     # A session link with or without a scheme or host: an Inferno UI path, an API path,
     # or this form's own ?session= link.
-    SESSION_URL = %r{\bsuites/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+|\btest_sessions/[A-Za-z0-9_-]+|[?&]session=[A-Za-z0-9_-]+}i
+    # The session segment must look like an Inferno ID: 6 to 12 Base62 characters with
+    # at least one digit or capital (all but about 0.007% of real IDs), so lowercase
+    # prose such as "suites/groups/tests" still passes. Case-sensitive on purpose.
+    SESSION_ID_SEGMENT = '(?=[A-Za-z0-9]*[A-Z0-9])[A-Za-z0-9]{6,12}\\b'.freeze
+    SESSION_URL = %r{\bsuites/[A-Za-z0-9_-]+/#{SESSION_ID_SEGMENT}|\btest_sessions/#{SESSION_ID_SEGMENT}|[?&]session=[A-Za-z0-9_-]+}
     # A word-character local part (so no "!@octocat" mention) and a dotted domain.
     EMAIL = /\A\w[\w.%+'-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+\z/
     TEST_NAME_UNSAFE = %r{[^\p{L}\p{N} .,:()'/_-]}
@@ -134,8 +139,16 @@ module InfernoPlatformTemplate
       end
       test_name = kind == 'result' ? test_name(data['testName']) : ''
 
-      # Every free-text field that reaches the public issue, as it will be published.
-      [expected, actual, name, email, test_name].each do |text|
+      # Inferno test IDs are always prefixed by their suite ID, so a pasted session ID
+      # or anything else typed into the test ID box is refused.
+      if kind == 'result' && !test_id.start_with?("#{suite_id}-")
+        raise InvalidReport, 'The test ID does not belong to the chosen suite.'
+      end
+      kit_version = version(data['kitVersion'])
+      suite_version = version(data['suiteVersion'])
+
+      # Every field that reaches the public issue, as it will be published.
+      [expected, actual, name, email, test_name, suite_id, test_id, kit_version, suite_version].compact.each do |text|
         raise InvalidReport, 'Remove the session URL before submitting.' if text.match?(SESSION_URL)
         raise InvalidReport, 'Remove the session ID before submitting.' if session_id && text.include?(session_id)
       end
@@ -143,10 +156,10 @@ module InfernoPlatformTemplate
       {
         kind: kind, session_id: session_id, suite_id: suite_id, test_id: test_id, outcome: outcome,
         test_name: test_name, expected: expected, actual: actual,
-        kit_version: version(data['kitVersion']), suite_version: version(data['suiteVersion']),
+        kit_version: kit_version, suite_version: suite_version,
         result_time: timestamp(data['resultTime']),
         reporter: identity == 'anonymous' ? 'Anonymous community member' :
-          [name, (email.empty? ? nil : "Contact email (public): #{email}")].compact.join("\n")
+          [name, (email.empty? ? '' : "Contact email (public): #{email}")].reject(&:empty?).join("\n")
       }
     end
 
@@ -260,6 +273,9 @@ module InfernoPlatformTemplate
       ALL_PER_HOUR = 100
       ALL_PER_DAY = 300
       PREVIEWS_PER_HOUR = 120
+      # Across all sources: bounds the CPU spent deriving references (about 13 ms each,
+      # holding the GVL) however many addresses a caller controls.
+      ALL_PREVIEWS_PER_HOUR = 2000
       RESULTS = { 0 => :ok, 1 => :source_limited, 2 => :global_limited, 3 => :disabled }.freeze
 
       SUBMIT_SCRIPT = <<~LUA.freeze
@@ -276,9 +292,13 @@ module InfernoPlatformTemplate
       LUA
 
       PREVIEW_SCRIPT = <<~LUA.freeze
-        local count = redis.call('INCR', KEYS[1])
-        if count == 1 then redis.call('EXPIRE', KEYS[1], 7200) end
-        return count
+        local source = redis.call('INCR', KEYS[1])
+        if source == 1 then redis.call('EXPIRE', KEYS[1], 7200) end
+        if source > tonumber(ARGV[1]) then return 0 end
+        local all = redis.call('INCR', KEYS[2])
+        if all == 1 then redis.call('EXPIRE', KEYS[2], 7200) end
+        if all > tonumber(ARGV[2]) then return 0 end
+        return 1
       LUA
 
       # The limit key for a client address: IPv4 as is, IPv6 by its /64.
@@ -305,8 +325,11 @@ module InfernoPlatformTemplate
       end
 
       def preview_allowed?(ip, now: Time.now)
-        key = "feedback:preview:#{digest(ip)}:#{now.to_i / 3600}"
-        @pool.with { |redis| redis.call('EVAL', PREVIEW_SCRIPT, 1, key) } <= PREVIEWS_PER_HOUR
+        hour = now.to_i / 3600
+        keys = ["feedback:preview:#{digest(ip)}:#{hour}", "feedback:preview-all:#{hour}"]
+        @pool.with do |redis|
+          redis.call('EVAL', PREVIEW_SCRIPT, keys.size, *keys, PREVIEWS_PER_HOUR, ALL_PREVIEWS_PER_HOUR)
+        end == 1
       end
 
       def disabled?
@@ -339,15 +362,22 @@ module InfernoPlatformTemplate
         response = Net::HTTP.start(URL.host, URL.port, use_ssl: true, open_timeout: 3, read_timeout: 8) do |http|
           http.request(request)
         end
-        raise Failure unless response.code == '201'
+        unless response.code == '201'
+          # The status only: an expired or revoked token shows up here as 401 or 403.
+          warn "Feedback issue post failed: HTTP #{response.code}"
+          raise Failure
+        end
 
         url = JSON.parse(response.body)['html_url']
         raise Failure unless url.is_a?(String) && url.match?(%r{\Ahttps://github\.com/hl7au/au-fhir-inferno/issues/\d+\z})
 
         url
-      rescue StandardError
+      rescue Failure
+        raise
+      rescue StandardError => e
         # TLS, protocol, timeout, socket and encoding errors all mean the same thing to
-        # the reporter. Never include the token or request body in what is raised.
+        # the reporter. Log the class only; never the token or request body.
+        warn "Feedback issue post failed: #{e.class}"
         raise Failure
       end
     end

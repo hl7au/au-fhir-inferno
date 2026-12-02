@@ -119,9 +119,12 @@ uses a bot trap, and applies Redis-backed limits: 20 reports per source per
 hour, where a source is an IPv4 address or an IPv6 /64, then 100 reports
 overall per hour and 300 per day. Only admitted reports count towards the
 overall limits, so sources already over their own limit cannot exhaust them.
-Previews are limited to 120 per source per hour and never count towards the
-overall limits; they run the slow feedback reference derivation only after that
-limit admits them. Redis or GitHub failures, and malformed requests, fail closed
+Previews are limited to 120 per source per hour and 2,000 overall per hour,
+separately from reports; they run the slow feedback reference derivation only
+after both limits admit them, which bounds that CPU however many addresses a
+caller controls. The test ID must start with the chosen suite ID, and kit and
+suite versions must be release-shaped, so a pasted session ID cannot ride in a
+structured field. Redis or GitHub failures, and malformed requests, fail closed
 without logging the report body. The GitHub API identity will appear as the
 issue author; the issue body states whether the reporter chose anonymous or
 public attribution. These simple controls favour low friction. Monitor abuse
@@ -141,7 +144,11 @@ redis-cli SET feedback:disabled 1
 While the key exists, `/feedback/api/config` reports `enabled: false` (the
 "Post public feedback" button stays hidden), submissions return 503 with a
 friendly message, and the GitHub option remains available. Resume with
-`redis-cli DEL feedback:disabled`. No restart is needed.
+`redis-cli DEL feedback:disabled`. No restart is needed. The key lives in
+database 0, the one `REDIS_URL` names, and is lost if Redis restarts without
+having saved it, so check it after any Redis restart during an incident. A
+failed GitHub post logs only its HTTP status or error class
+(`Feedback issue post failed: HTTP 401` means the token expired or was revoked).
 
 For community visibility to mean something, maintainers should acknowledge a
 new report in the public issue, reproduce or explain the result, link any
