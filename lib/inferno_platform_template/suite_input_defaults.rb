@@ -25,13 +25,21 @@
 # the app from booting, and the cost of failing is only the kit's own default.
 module InfernoPlatformTemplate
   module SuiteInputDefaults
-    SPARKED_SMILE_AU_CORE = 'https://smile.sparked-fhir.com/aucore/fhir/DEFAULT'.freeze
+    PUBLISHED_SERVER = 'https://fhir.hl7.org.au/aucore/fhir/DEFAULT'.freeze
+    SNAPSHOT_SERVER = 'https://smile.sparked-fhir.com/aucore/fhir/DEFAULT'.freeze
 
-    # Suite id => default for its `url` input. Published versions already default to
-    # fhir.hl7.org.au in the kit, so only snapshots need an entry. When a snapshot suite is
-    # retired, remove its line (the boot log names any stale entry).
+    # Suite id => default for its `url` input. The AU Core kit already defaults its published
+    # versions (au_core_v100, au_core_v200) to PUBLISHED_SERVER, so they need no entry. The
+    # AU PS kit declares no `url` default at all, so both its suites are listed. When a suite
+    # is retired, remove its line (the boot log names any stale entry).
+    #
+    # Known gap: fhir.hl7.org.au answers 400 to Patient/$summary, so an AU PS 1.0.0 session
+    # left on its default fails the $summary test until that server supports the operation.
+    # The default follows the published/snapshot rule regardless.
     URL_DEFAULTS = {
-      'au_core_v300_preview1' => SPARKED_SMILE_AU_CORE
+      'au_core_v300_preview1' => SNAPSHOT_SERVER,
+      'au_ps_v100' => PUBLISHED_SERVER,
+      'au_ps_v110_draft' => SNAPSHOT_SERVER
     }.freeze
 
     def self.apply(suites, url_defaults = URL_DEFAULTS, logger: nil)
