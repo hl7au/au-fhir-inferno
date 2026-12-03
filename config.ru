@@ -1,5 +1,6 @@
 require 'inferno'
 require_relative 'lib/inferno_platform_template/patches'
+require_relative 'lib/inferno_platform_template/suite_input_defaults'
 require_relative 'lib/inferno_platform_template/health_check'
 require_relative 'lib/inferno_platform_template/static_site'
 require_relative 'lib/inferno_platform_template/site_config'
@@ -96,6 +97,7 @@ use(*OpenTelemetry::Instrumentation::Rack::Instrumentation.instance.middleware_a
 
 Inferno::Application.finalize!
 InfernoPlatformTemplate::FeedbackLinks.apply!
+InfernoPlatformTemplate::SuiteInputDefaults.apply!
 
 InfernoPlatformTemplate::DatabasePool.configure!
 
