@@ -28,8 +28,8 @@ GIT
 
 GIT
   remote: https://github.com/hl7au/inferno_suite_generator.git
-  revision: d13c1e7be2caf7578ecd2d66ad6345332994227b
-  ref: d13c1e7be2caf7578ecd2d66ad6345332994227b
+  revision: bd9eef0d44e4d9e20493f3bc3ef3b94fd55b971b
+  ref: bd9eef0d44e4d9e20493f3bc3ef3b94fd55b971b
   specs:
     inferno_suite_generator (0.1.0)
       deep_merge (~> 1.2, >= 1.2.2)
