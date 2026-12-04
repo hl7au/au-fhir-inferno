@@ -425,7 +425,11 @@
       if (!PUBLIC_ID.test(str(doc.id))) continue;
       const card = el('section', null, 'board-card');
       card.append(el('h2', teamName(doc.team)));
-      if (doc.team?.synthetic === true) card.append(el('span', 'Synthetic demo data', 'board-tag board-tag-demo'));
+      if (doc.team?.synthetic === true) {
+        const tag = el('p');
+        tag.append(el('span', 'Synthetic demo data', 'board-tag board-tag-demo'));
+        card.append(tag);
+      }
       const sections = doc.sections || {};
       const names = Array.isArray(sections.known) ? sections.known.map((section) => str(section.name)) : [];
       card.append(el('p', `${num(sections.count)} populated sections${names.length ? `: ${names.join(', ')}` : ''}` +
