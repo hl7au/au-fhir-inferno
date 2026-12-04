@@ -109,6 +109,9 @@ InfernoPlatformTemplate::SuiteInputDefaults.apply!
 # this is not a db/migrate step), and its footer link added, only while it is enabled.
 if InfernoPlatformTemplate::ResultsBoard.enabled?
   InfernoPlatformTemplate::ResultsBoard::Schema.ensure!
+  # Every config/board_events file, validated now: a typo or unknown key fails the boot
+  # naming the file and key, rather than surfacing on the first event request.
+  InfernoPlatformTemplate::ResultsBoard::EventConfig.events
   InfernoPlatformTemplate::ResultsBoard::SessionLink.apply!
 end
 

@@ -40,7 +40,9 @@ module InfernoPlatformTemplate
       end
 
       # The JSON to store for a shared document. Raises Refused with a reason fit to show.
-      def prepare_for_share(document, session_id)
+      # apply_redactor: false only for the demo seed, whose documents come from the IG package and
+      # not from a session.
+      def prepare_for_share(document, session_id, apply_redactor: true)
         raise Refused, 'No document was found for the scored path.' unless document.is_a?(Hash)
         raise Refused, 'Only a FHIR Bundle can be shared.' unless document['resourceType'] == 'Bundle'
         raise Refused, 'Only a Bundle of type document can be shared.' unless document['type'] == 'document'
@@ -48,7 +50,7 @@ module InfernoPlatformTemplate
           raise Refused, 'A document Bundle must start with its Composition to be shared.'
         end
 
-        redacted = redact(document, session_id)
+        redacted = apply_redactor ? redact(document, session_id) : document
         unless redacted.is_a?(Hash) && redacted['resourceType'] == 'Bundle' && redacted['type'] == 'document'
           raise Refused, 'The document could not be prepared for sharing.'
         end

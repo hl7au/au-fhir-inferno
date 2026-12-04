@@ -67,6 +67,14 @@ def boot_results_board
   Inferno::Application.finalize!
   require_relative 'lib/inferno_platform_template/results_board'
   InfernoPlatformTemplate::ResultsBoard::Schema.ensure!
+  # Validates every config/board_events file; a broken one stops the task naming the key.
+  InfernoPlatformTemplate::ResultsBoard::EventConfig.events
+end
+
+def board_event!(id)
+  event = InfernoPlatformTemplate::ResultsBoard::EventConfig.find(id.to_s)
+  abort "No event #{id} in config/board_events" if event.nil?
+  event
 end
 
 namespace :board do
@@ -74,7 +82,44 @@ namespace :board do
   task :seed_demo do
     boot_results_board
     require_relative 'lib/inferno_platform_template/results_board/demo_seed'
+    require_relative 'lib/inferno_platform_template/results_board/event_seed'
     InfernoPlatformTemplate::ResultsBoard::DemoSeed.new.run
+    InfernoPlatformTemplate::ResultsBoard::EventSeed.new.run
+  end
+
+  desc 'Wipe an event\'s practice attempts, documents and reports now (refused once practice has ended)'
+  task :practice_reset, [:event] do |_task, args|
+    boot_results_board
+    event = board_event!(args[:event])
+    wiped = InfernoPlatformTemplate::ResultsBoard::Store.new.practice_reset!(event)
+    puts wiped ? "#{event.id}: practice data wiped" : "#{event.id}: already wiped at this moment"
+  rescue InfernoPlatformTemplate::ResultsBoard::Store::PracticeOver => e
+    abort e.message
+  end
+
+  desc 'Write a static archive of an event: rake "board:archive[<event>,<out_dir>]"'
+  task :archive, [:event, :out_dir] do |_task, args|
+    boot_results_board
+    abort 'Give an output directory: rake "board:archive[<event>,<out_dir>]"' if args[:out_dir].to_s.empty?
+    files = InfernoPlatformTemplate::ResultsBoard::EventArchive.new(event: board_event!(args[:event]),
+                                                                    out_dir: args[:out_dir]).write
+    puts "#{files.size} files written to #{args[:out_dir]} (open index.html)"
+  end
+
+  desc 'Remove an exchange report as a moderator'
+  task :remove_report, [:report_id] do |_task, args|
+    boot_results_board
+    removed = InfernoPlatformTemplate::ResultsBoard::Store.new.remove_report!(args[:report_id])
+    abort "No report #{args[:report_id]}" unless removed
+    puts "#{args[:report_id]}: removed"
+  end
+
+  desc 'Remove a shared exchange document, and its reports, as a moderator'
+  task :remove_document, [:document_id] do |_task, args|
+    boot_results_board
+    removed = InfernoPlatformTemplate::ResultsBoard::Store.new.remove_document!(args[:document_id])
+    abort "No document #{args[:document_id]}" unless removed
+    puts "#{args[:document_id]}: removed with its reports"
   end
 
   desc 'Set a publisher verification level: self_declared, endpoint_verified or organisation_verified'
