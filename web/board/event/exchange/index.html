@@ -1,0 +1,59 @@
+---
+layout: page
+title: Interop exchange
+---
+
+<main class="content-container board-page" data-board-page="event-exchange">
+  <div class="breadcrumb"><ul><li><a href="/">Home</a></li><li><a href="/board/">Results board</a></li>
+    <li><a id="event-crumb" href="/board/">Event</a></li><li>Interop exchange</li></ul></div>
+  <h1 id="event-title">Interop exchange</h1>
+  {% include board_common.html event=true %}
+
+  <section id="board-content" hidden>
+    <p id="event-banner" class="board-banner" role="status"></p>
+    <p class="board-status"><strong>Unscored.</strong> <span id="exchange-note">The interop exchange is unscored:
+      loading another team's document and reporting back earns no points.</span></p>
+    <p>Teams that chose to share a document are listed here. Load one into your own system, then report how it went
+      with a note and, if you like, a screenshot. Downloading a document needs your team token.</p>
+
+    <form id="exchange-token-form" class="board-card board-form">
+      <label for="exchange-token">Team token</label>
+      <input id="exchange-token" type="password" maxlength="43" autocomplete="off" spellcheck="false">
+      <p class="board-hint">Used for downloads and reports on this page only while it is open; never saved in your
+        browser.</p>
+    </form>
+
+    <div id="exchange-documents"></div>
+    <p id="exchange-empty" class="board-muted" hidden>No team has shared a document yet.</p>
+    <p id="board-error" class="board-status" role="status" hidden></p>
+
+    <form id="report-form" class="board-card board-form">
+      <h2>Report on a document</h2>
+      <label for="report-document">Document</label>
+      <select id="report-document"></select>
+      <label for="report-outcome">Outcome</label>
+      <select id="report-outcome">
+        <option value="loaded">Loaded</option>
+        <option value="loaded_with_issues">Loaded with issues</option>
+        <option value="failed_to_load">Failed to load</option>
+      </select>
+      <label for="report-note">Note <span class="board-muted">(optional, plain text, up to 1000 characters)</span></label>
+      <textarea id="report-note" rows="3" maxlength="1000"></textarea>
+      <label for="report-screenshot">Screenshot <span class="board-muted">(optional, PNG or JPEG, up to 1.5 MB)</span></label>
+      <input id="report-screenshot" type="file" accept="image/png,image/jpeg">
+      <label class="board-choice"><input id="report-consent" type="checkbox">
+        <span>I understand my note and screenshot will be public on this event's pages, with my team's name if we are
+          listed. The screenshot shows only synthetic data.</span></label>
+      <div class="board-actions"><button class="btn btn-attention" type="submit">Send report</button></div>
+      <p id="report-status" role="status" aria-live="polite"></p>
+    </form>
+
+    <form id="report-delete-form" class="board-card board-form">
+      <h2>Delete one of your reports</h2>
+      <label for="report-delete-id">Report reference</label>
+      <input id="report-delete-id" type="text" maxlength="22" autocomplete="off" spellcheck="false">
+      <div class="board-actions"><button class="btn btn-secondary" type="submit">Delete report</button></div>
+      <p id="report-delete-status" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+</main>

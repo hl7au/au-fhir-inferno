@@ -49,12 +49,17 @@
   // Results board: the platform adds a "Publish this result" footer link to AU suites
   // while the board is enabled. As with feedback, the session ID is added only when the
   // link is used, and only on this origin; the board never stores or shows it.
+  // An event's "Submit to event" link works the same way, keeping its ?id=<event>.
   const attachBoardSession = (event) => {
-    const link = event.target.closest?.('a[href^="/board/publish/"]');
-    if (!link || link.getAttribute('href') !== '/board/publish/') return;
+    const link = event.target.closest?.('a[href^="/board/"]');
+    if (!link) return;
+    const href = link.getAttribute('href');
+    const submit = href.match(/^\/board\/event\/submit\/\?id=([a-z0-9-]{1,64})$/);
+    if (href !== '/board/publish/' && !submit) return;
     const match = location.pathname.match(/^\/suites\/(?:test_sessions\/|[^/]+\/)([A-Za-z0-9_-]+)\/?$/);
     if (!match) return;
-    link.href = '/board/publish/?session=' + encodeURIComponent(match[1]);
+    const session = encodeURIComponent(match[1]);
+    link.href = submit ? `/board/event/submit/?id=${submit[1]}&session=${session}` : '/board/publish/?session=' + session;
   };
   ['click', 'contextmenu', 'focusin'].forEach((type) =>
     document.addEventListener(type, attachBoardSession, true));

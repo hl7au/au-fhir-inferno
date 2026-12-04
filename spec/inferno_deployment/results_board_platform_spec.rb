@@ -23,8 +23,8 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard, :results_board do
     end
 
     it 'adds the publish link to AU suites only while enabled, once' do
-      RB::SessionLink.apply!(suites, enabled: true)
-      RB::SessionLink.apply!(suites, enabled: true)
+      RB::SessionLink.apply!(suites, enabled: true, events: [])
+      RB::SessionLink.apply!(suites, enabled: true, events: [])
       labels = suites.to_h { |suite| [suite.id, suite.links.map { |link| link[:label] }] }
       expect(labels['au_core_v200']).to eq(['Give feedback', 'Publish this result'])
       expect(labels['au_ps_v100']).to eq(['Give feedback', 'Publish this result'])
@@ -32,6 +32,19 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard, :results_board do
       expect(labels['basic']).to eq(['Give feedback'])
       RB::SessionLink.apply!(suites, enabled: false)
       expect(suites.first.links.map { |link| link[:label] }).to eq(['Give feedback'])
+    end
+
+    it 'adds a submit link for each open event that accepts the suite, and none once it has ended' do
+      event = RB::EventConfig.find('au-ps-demo-2026')
+      during = event.starts_at + 60
+      2.times { RB::SessionLink.apply!(suites, enabled: true, events: [event], now: during) }
+      ps = suites.find { |suite| suite.id == 'au_ps_v100' }
+      expect(ps.links.last).to eq(label: "Submit to event: #{event.name}", url: '/board/event/submit/?id=au-ps-demo-2026')
+      expect(ps.links.count { |link| link[:label].start_with?('Submit to event') }).to eq(1)
+      expect(suites.find { |suite| suite.id == 'au_core_v200' }.links.map { |link| link[:label] })
+        .not_to include(a_string_starting_with('Submit to event'))
+      RB::SessionLink.apply!(suites, enabled: true, events: [event], now: event.ends_at + 1)
+      expect(ps.links.map { |link| link[:label] }).to eq(['Give feedback', 'Publish this result'])
     end
   end
 
@@ -76,9 +89,12 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard, :results_board do
       # The board records that a run happened; it never claims more.
       forbidden = /\b(?:certified|conformant|compliant|approved|accredited)\b/i
       root = File.expand_path('../..', __dir__)
-      files = Dir[File.join(root, 'web/board/**/*.html')] + Dir[File.join(root, 'web/assets/scripts/board*.js')]
-      expect(files).not_to be_empty
-      texts = files.map { |file| File.read(file) } + [RB::NOTICE, RB::NOT_RANKED]
+      files = Dir[File.join(root, 'web/board/**/*.html')] + Dir[File.join(root, 'web/assets/scripts/board*.js')] +
+              Dir[File.join(root, 'config/board_events/*.yml')]
+      expect(files).to include(a_string_ending_with('board-event.js'), a_string_ending_with('au-ps-demo-2026.yml'))
+      event = RB::EventConfig.find('au-ps-demo-2026')
+      texts = files.map { |file| File.read(file) } + [RB::NOTICE, RB::NOT_RANKED, RB::EVENT_GAME, RB::EXCHANGE_UNSCORED] +
+              RB::Presenter.event_rules(event) + RB::Presenter::STATE_TEXT.values + [RB::Presenter::MUST_SUPPORT_LABEL]
       texts.each { |text| expect(text).not_to match(forbidden) }
       expect(RB::NOTICE).to include('not certification or endorsement by HL7 Australia, Sparked or CSIRO')
     end

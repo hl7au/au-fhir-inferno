@@ -1,0 +1,56 @@
+---
+layout: page
+title: Register a team
+---
+
+<main class="content-container board-page" data-board-page="event-join">
+  <div class="breadcrumb"><ul><li><a href="/">Home</a></li><li><a href="/board/">Results board</a></li>
+    <li><a id="event-crumb" href="/board/">Event</a></li><li>Register a team</li></ul></div>
+  <h1 id="event-title">Register a team</h1>
+  {% include board_common.html event=true %}
+
+  <section id="board-content" hidden>
+    <p id="event-banner" class="board-banner" role="status"></p>
+    <form id="join-form" class="board-card board-form">
+      <label for="join-organisation">Organisation</label>
+      <input id="join-organisation" type="text" maxlength="100" autocomplete="organization">
+      <label for="join-product">Product</label>
+      <input id="join-product" type="text" maxlength="100" autocomplete="off">
+      <p class="board-hint">Plain names only: no web addresses, and no claims about certification or compliance.</p>
+
+      <div id="join-code-wrap" hidden>
+        <label for="join-code">Registration code</label>
+        <input id="join-code" type="password" maxlength="200" autocomplete="off" spellcheck="false">
+        <p class="board-hint">The event organiser gives this to registered participants.</p>
+      </div>
+
+      <h2>Public event board</h2>
+      <label class="board-choice"><input type="radio" name="join-listed" value="yes" checked>
+        <span>List my team on the public event board, with its rank and score.</span></label>
+      <label class="board-choice"><input type="radio" name="join-listed" value="no">
+        <span>Keep my team off the public board. We can still submit and use the interop exchange, where we show as
+          "Unlisted team". You can change this later with your token.</span></label>
+
+      <h2>Confirm</h2>
+      <label class="board-choice"><input id="join-consent-game" type="checkbox">
+        <span>I understand an event score is a connectathon game result, not certification or endorsement by HL7
+          Australia, Sparked or CSIRO.</span></label>
+      <label class="board-choice"><input id="join-consent-data" type="checkbox">
+        <span>Our system holds only synthetic or test data for this event.</span></label>
+      <div class="board-actions"><button class="btn btn-attention" type="submit">Register</button></div>
+      <p id="join-status" role="status" aria-live="polite"></p>
+    </form>
+
+    <section id="join-done" class="board-card" hidden aria-labelledby="join-done-title">
+      <h2 id="join-done-title">Registered. Save your team token now</h2>
+      <p><strong>This token is shown once and cannot be recovered.</strong> You need it to submit sessions, to read
+        other teams' shared documents, to report on them and to change your listing. Anyone holding it can act as your
+        team, so treat it like a password.</p>
+      <p class="board-token" id="join-token"></p>
+      <div class="board-actions"><button type="button" class="btn btn-secondary" id="join-copy">Copy token</button></div>
+      <p id="join-copy-status" role="status" aria-live="polite"></p>
+      <p><a id="join-event-link" href="/board/">Back to the event</a></p>
+    </section>
+    <p id="board-error" class="board-status" role="status" hidden></p>
+  </section>
+</main>

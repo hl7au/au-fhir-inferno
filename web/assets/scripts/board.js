@@ -122,6 +122,24 @@
     });
     show('board-list', body.children.length > 0);
     show('board-empty', body.children.length === 0);
+    await eventList();
+  }
+
+  const EVENT_STATE_LABELS = { upcoming: 'Upcoming', practice: 'Practice', live: 'Live', ended: 'Ended', archived: 'Archived' };
+
+  async function eventList() {
+    const list = $('board-events');
+    if (!list) return;
+    const { ok, data } = await getJson('/board/api/events');
+    const events = ok && Array.isArray(data?.events) ? data.events : [];
+    events.forEach((event) => {
+      if (!/^[a-z0-9-]{1,64}$/.test(str(event.id))) return;
+      const item = el('li');
+      item.append(link(str(event.name), '/board/event/?id=' + encodeURIComponent(event.id)));
+      item.append(document.createTextNode(` (${EVENT_STATE_LABELS[event.state] || ''}, ${date(event.startsAt)} to ${date(event.endsAt)})`));
+      list.append(item);
+    });
+    show('board-events-empty', list.children.length === 0);
   }
 
   // ---- /board/suite/?id= ----

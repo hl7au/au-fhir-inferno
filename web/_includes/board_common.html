@@ -10,7 +10,11 @@
   Australia, Sparked or CSIRO, and expire.
 </aside>
 
+{% if include.event %}
+<script src="/assets/scripts/board-event.js?v={{ site.time | date:'%s' }}" defer></script>
+{% else %}
 <script src="/assets/scripts/board.js?v={{ site.time | date:'%s' }}" defer></script>
+{% endif %}
 <style>
   .board-page { max-width: 1080px; margin: 0 auto; padding: var(--spacing-lg) var(--spacing-md) var(--spacing-3xl);
     display: grid; gap: var(--spacing-md); }
@@ -53,4 +57,15 @@
   .board-token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--font-size-md);
     padding: var(--spacing-sm); background: var(--color-warning-background); border: 2px solid var(--color-warning-border);
     border-radius: var(--radius-xs); overflow-wrap: anywhere; }
+  .board-rank { font-weight: var(--font-weight-semibold); font-size: var(--font-size-lg); }
+  .board-banner-practice { background: var(--color-warning-background); border: 2px solid var(--color-warning-border); }
+  .board-banner { padding: var(--spacing-sm) var(--spacing-md); border-radius: var(--radius-sm); }
+  .board-banner-live { background: var(--color-background-alt); border: 2px solid var(--color-nav-active); }
+  .board-banner-ended, .board-banner-archived, .board-banner-upcoming { background: var(--color-background-gray);
+    border: 1px solid var(--color-border-dark); }
+  .board-thumbs { display: flex; flex-wrap: wrap; gap: var(--spacing-sm); }
+  .board-thumbs img { max-width: 220px; max-height: 140px; border: 1px solid var(--color-border); border-radius: var(--radius-xs); }
+  .board-report { border-top: 1px solid var(--color-border); padding-top: var(--spacing-xs); }
+  .board-form select, .board-form input[type=file] { display: block; margin-top: var(--spacing-xs); }
+  .board-breakdown { margin: 0; padding-left: 1.2em; }
 </style>
