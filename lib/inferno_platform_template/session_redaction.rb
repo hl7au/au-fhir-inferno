@@ -1,0 +1,298 @@
+require 'json'
+require 'rack'
+
+module InfernoPlatformTemplate
+  # Removes credentials from session API payloads before they reach anyone who is not the
+  # session's owner (hl7au/au-fhir-inferno#248). It never changes what is stored: the
+  # worker still needs the real values to run tests.
+  #
+  # Four layers, so a secret missed by one is caught by another:
+  # 1. Inputs/outputs and headers whose name, or whose declared type, marks them secret.
+  # 2. Secret fields inside JSON values and bodies (access_token, client_secret, ...).
+  # 3. The same keys in form-encoded bodies and URL query strings.
+  # 4. Every secret string collected from 1 and 2, replaced wherever else it appears.
+  #
+  # See docs/session-access-control.md, "What is redacted".
+  class SessionRedaction
+    MARKER = '[REDACTED]'.freeze
+
+    CREDENTIAL_TYPES = %w[oauth_credentials auth_info].freeze
+
+    SECRET_FIELDS = %w[
+      access_token refresh_token id_token client_secret jwks password
+      client_assertion code_verifier
+    ].freeze
+
+    SECRET_NAME_PATTERN =
+      /secret|token|password|passwd|api[_-]?key|credential|header_value|authorization|cookie|private[_-]?key/i
+
+    # Inputs whose *value* names a header that carries a credential (the AU kits'
+    # header_name/header_value pairs): the header with that name is redacted on recorded
+    # requests.
+    HEADER_NAME_INPUTS = %w[header_name bundle_url_header_name].freeze
+
+    # Shorter strings are too likely to collide with ordinary text ("true", a short id).
+    MIN_SCRUB_LENGTH = 8
+
+    def self.marker?(value)
+      case value
+      when String then value.include?(MARKER)
+      when Hash, Array then value.to_json.include?(MARKER)
+      else false
+      end
+    end
+
+    # Builds a redactor for one session: its stored inputs supply the secret strings to
+    # scrub, its suite's input definitions supply which names are credential-typed.
+    def self.for_session(test_session_id)
+      session_data = Inferno::Repositories::SessionData.new.get_all_from_session(test_session_id)
+      new(
+        input_types: input_types_for(test_session_id),
+        session_data: session_data.map { |d| { 'name' => d.name, 'value' => d.value } }
+      )
+    end
+
+    def self.input_types_for(test_session_id)
+      session = Inferno::Repositories::TestSessions.new.find(test_session_id)
+      suite = session&.test_suite
+      return {} if suite.nil?
+
+      suite.available_inputs(session.suite_options).values.to_h do |input|
+        [input.name.to_s.downcase, input.type.to_s]
+      end
+    rescue StandardError => e
+      Inferno::Application['logger']&.warn("SessionRedaction: input types unavailable: #{e.class}: #{e.message}")
+      {}
+    end
+
+    attr_reader :input_types, :secrets, :secret_header_names
+
+    # input_types: { 'input_name' => 'oauth_credentials', ... }
+    # session_data: [{ 'name' => ..., 'value' => ... }, ...]
+    def initialize(input_types: {}, session_data: [])
+      @input_types = input_types.transform_keys { |k| k.to_s.downcase }
+      @secrets = []
+      @secret_header_names = []
+      session_data.each { |entry| learn_entry(entry) }
+    end
+
+    # Is the input/output/header called `name` (with declared `type`) secret?
+    def secret_name?(name, type = nil)
+      name = name.to_s.downcase
+      type = (type || input_types[name]).to_s
+      CREDENTIAL_TYPES.include?(type) ||
+        name.match?(SECRET_NAME_PATTERN) ||
+        secret_header_names.include?(name)
+    end
+
+    # Redacts a parsed JSON payload (Hash/Array/scalars) from any session API route.
+    def redact(payload)
+      collect(payload)
+      scrub(redact_tree(payload))
+    end
+
+    # Redacts a JSON string, returning a JSON string. Non-JSON input is scrubbed as text.
+    def redact_json_string(json)
+      redact(JSON.parse(json)).to_json
+    rescue JSON::ParserError
+      scrub(json)
+    end
+
+    # Redacts one I/O value served raw by the results I/O route.
+    def redact_io_value(name, type, value)
+      collect_entry('name' => name, 'value' => value, 'type' => type)
+      redacted = redact_entry_value(name, type, value)
+      scrub(redacted.is_a?(String) ? redacted : redacted.to_json)
+    end
+
+    # Replaces every known secret string inside strings of `payload`.
+    def scrub(payload)
+      case payload
+      when String
+        scrubbed = payload
+        secrets.each { |secret| scrubbed = scrubbed.gsub(secret, MARKER) if scrubbed.include?(secret) }
+        scrubbed
+      when Hash then payload.transform_values { |v| scrub(v) }
+      when Array then payload.map { |v| scrub(v) }
+      else payload
+      end
+    end
+
+    private
+
+    def learn_entry(entry)
+      name = entry['name'].to_s.downcase
+      value = entry['value']
+      if HEADER_NAME_INPUTS.include?(name) && value.is_a?(String) && value.strip != ''
+        @secret_header_names |= [value.strip.downcase]
+      end
+      collect_entry(entry)
+    end
+
+    # Walks a payload first to learn every secret it holds, so the scrub covers copies of
+    # a secret elsewhere in the same payload (a token in a request URL, say).
+    def collect(node)
+      case node
+      when Hash
+        learn_entry(node) if name_value_entry?(node)
+        node.each do |key, value|
+          add_secret(value) if SECRET_FIELDS.include?(key.to_s) && !value.is_a?(Hash) && !value.is_a?(Array)
+          collect(value)
+        end
+      when Array then node.each { |v| collect(v) }
+      when String then collect(parse_json_object(node)) if json_object_string?(node)
+      end
+    end
+
+    def collect_entry(entry)
+      name = entry['name']
+      value = entry['value']
+      return unless secret_name?(name, entry['type'])
+
+      if (parsed = structured(value))
+        collect_fields(parsed)
+      else
+        add_secret(value)
+      end
+    end
+
+    def collect_fields(node)
+      case node
+      when Hash
+        node.each do |key, value|
+          if SECRET_FIELDS.include?(key.to_s)
+            value.is_a?(String) ? add_secret(value) : add_secret(value.to_json)
+          end
+          collect_fields(value)
+        end
+      when Array then node.each { |v| collect_fields(v) }
+      end
+    end
+
+    def add_secret(value)
+      return unless value.is_a?(String)
+
+      candidates = [value]
+      # A "Bearer <token>" header value: the token alone also appears elsewhere.
+      candidates << value.split(/\s+/, 2).last if value.match?(/\A\S+\s+\S/)
+      candidates.each do |candidate|
+        candidate = candidate.strip
+        next if candidate.length < MIN_SCRUB_LENGTH || candidate == MARKER
+
+        @secrets |= [candidate]
+      end
+      # Longest first, so a whole value is replaced before a substring of it.
+      @secrets.sort_by! { |s| -s.length }
+    end
+
+    def redact_tree(node)
+      case node
+      when Hash
+        return redact_entry(node) if name_value_entry?(node)
+
+        node.to_h do |key, value|
+          key_s = key.to_s
+          if SECRET_FIELDS.include?(key_s) && !value.nil?
+            [key, MARKER]
+          elsif %w[request_body response_body].include?(key_s) && value.is_a?(String)
+            [key, redact_body(value)]
+          elsif key_s == 'url' && value.is_a?(String)
+            [key, redact_url(value)]
+          else
+            [key, redact_tree(value)]
+          end
+        end
+      when Array then node.map { |v| redact_tree(v) }
+      else node
+      end
+    end
+
+    def redact_entry(entry)
+      entry.to_h do |key, value|
+        if key.to_s == 'value'
+          [key, redact_entry_value(entry['name'], entry['type'], value)]
+        else
+          [key, redact_tree(value)]
+        end
+      end
+    end
+
+    def redact_entry_value(name, type, value)
+      return value if value.nil?
+
+      if secret_name?(name, type)
+        parsed = structured(value)
+        return MARKER if parsed.nil?
+
+        redacted = redact_fields(parsed)
+        value.is_a?(String) ? redacted.to_json : redacted
+      elsif value.is_a?(String) && json_object_string?(value)
+        redact_tree(parse_json_object(value)).to_json
+      else
+        redact_tree(value)
+      end
+    end
+
+    def redact_fields(node)
+      case node
+      when Hash
+        node.to_h { |k, v| [k, SECRET_FIELDS.include?(k.to_s) && !v.nil? ? MARKER : redact_fields(v)] }
+      when Array then node.map { |v| redact_fields(v) }
+      else node
+      end
+    end
+
+    def redact_body(body)
+      if json_object_string?(body) || body.lstrip.start_with?('[')
+        begin
+          return redact_tree(JSON.parse(body)).to_json
+        rescue JSON::ParserError
+          # fall through: not JSON after all
+        end
+      end
+      return redact_form(body) if form_encoded?(body)
+
+      body
+    end
+
+    def form_encoded?(body)
+      body.match?(/\A[^\s{<\[]+=[^\s]*\z/) && body.include?('=')
+    end
+
+    def redact_form(body)
+      body.split('&').map do |pair|
+        key, = pair.split('=', 2)
+        SECRET_FIELDS.include?(Rack::Utils.unescape(key.to_s)) ? "#{key}=#{MARKER}" : pair
+      end.join('&')
+    end
+
+    def redact_url(url)
+      base, query = url.split('?', 2)
+      return url if query.nil?
+
+      "#{base}?#{redact_form(query)}"
+    end
+
+    def name_value_entry?(node)
+      node.key?('name') && node.key?('value')
+    end
+
+    def structured(value)
+      return value if value.is_a?(Hash)
+      return parse_json_object(value) if value.is_a?(String) && json_object_string?(value)
+
+      nil
+    end
+
+    def json_object_string?(value)
+      value.lstrip.start_with?('{') && !parse_json_object(value).nil?
+    end
+
+    def parse_json_object(value)
+      parsed = JSON.parse(value)
+      parsed.is_a?(Hash) ? parsed : nil
+    rescue JSON::ParserError
+      nil
+    end
+  end
+end

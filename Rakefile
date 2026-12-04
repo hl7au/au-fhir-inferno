@@ -24,6 +24,12 @@ namespace :db do
     require 'inferno/utils/migration'
     Inferno::Utils::Migration.new.run
 
+    # Platform-owned tables (session_owners, docs/session-access-control.md). Unlike the
+    # local chain below these run in every environment, so they have their own directory
+    # and their own version table and never interact with that chain or Inferno's.
+    require_relative 'lib/inferno_platform_template/platform_migrations'
+    InfernoPlatformTemplate::PlatformMigrations.run(Inferno::Application['db.connection'])
+
     # Local migrations are dev-only (the results.duration_ms prototype), gated by
     # RESULT_DURATION_ENABLED so prod's database schema is left untouched.
     #
