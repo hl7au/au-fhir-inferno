@@ -125,12 +125,16 @@ def main():
     # Owner creates a session the way the landing page form does.
     status, _, headers = Client(base, owner_jar, follow=False).call("POST", f"/suites/{SUITE}", form="")
     session_id = headers.get("location", "").rstrip("/").split("/")[-1]
-    cookie = next((c for c in owner_jar if c.name == "inferno_session_keys"), None)
+    # Over https the cookie carries the __Host- prefix and Secure; plain http cannot.
+    https = base.startswith("https://")
+    cookie_name = "__Host-inferno_session_keys" if https else "inferno_session_keys"
+    cookie = next((c for c in owner_jar if c.name == cookie_name), None)
     check("owner: form POST creates a session and sets the owner cookie",
-          status == 302 and cookie is not None, f"session {session_id}")
-    check("owner cookie is HttpOnly, SameSite=Lax, Path=/",
+          status == 302 and cookie is not None, f"session {session_id}, cookie {cookie_name}")
+    check("owner cookie is HttpOnly, SameSite=Lax, Path=/" + (", Secure" if https else ""),
           cookie is not None and cookie.has_nonstandard_attr("HttpOnly") and cookie.path == "/"
-          and (cookie.get_nonstandard_attr("SameSite") or "").lower() == "lax")
+          and (cookie.get_nonstandard_attr("SameSite") or "").lower() == "lax"
+          and (cookie.secure or not https))
 
     status, body, _ = start_run(owner, session_id, inputs())
     check("owner: starts a run with credentials entered", status == 200, f"HTTP {status}")

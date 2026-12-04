@@ -1,0 +1,8 @@
+base https://pr-253.preview.inferno.sparked-fhir.com
+session liS3MNIexvT
+PASS  owner: browser received the owner cookie  (__Host-inferno_session_keys)
+PASS  owner: session page has run controls
+PASS  owner: run started from the page is accepted  (HTTP 200)
+PASS  viewer: page switched to read-only (/view)
+PASS  viewer: no run controls
+PASS  viewer: run started from the page is refused  (HTTP 403)
