@@ -172,8 +172,14 @@ What the person on watch during an event needs, in the order they need it.
 
 **Before the event**
 
-- A GitHub role on `hl7au/au-fhir-inferno` of **triage** or higher, to close,
-  reopen and lock issues. Only a repository **admin** can delete an issue.
+- A GitHub role on `hl7au/au-fhir-inferno` of **write** or higher (maintain
+  is what current maintainers hold): triage can close and reopen issues but
+  cannot lock them or remove edit history.
+- Issue deletion enabled and tested. In an organisation repository even an
+  admin cannot delete an issue until an organisation owner allows it
+  (organisation settings, Member privileges, "Allow members to delete issues
+  for this organization"). As of 4 Dec 2026 it is off: GraphQL
+  `viewerCanDelete` is false for the repository admin.
 - Notifications for new issues only: on the repository page, **Watch, Custom,
   Issues**. Account-free reports are authored by `inferno-feedback-bot`; the
   queue is
@@ -185,9 +191,9 @@ What the person on watch during an event needs, in the order they need it.
 
 **When a report arrives**
 
-1. Read it for a secret or real patient data first. Credential shapes and
-   session links are refused by the intake, but an opaque token, a real name
-   or a real identifier can still get through.
+1. Read it for a secret, a session ID or real patient data first. The intake
+   refuses session links and common credential shapes, but an opaque token, a
+   bare session ID, a real name or a real identifier can still get through.
 2. Abuse or spam: close it as not planned and lock it. Several in a short
    time: pause the intake (below) and tell the people on watch.
 3. A genuine report: acknowledge it in the issue within the event day, then
@@ -195,21 +201,33 @@ What the person on watch during an event needs, in the order they need it.
 
 **When an issue holds a secret or real patient data**
 
-Editing the body is not enough: GitHub keeps the edit history, which anyone
-can open. Ask a repository admin to delete the issue at once. Until they do,
-lock it. If the reporter chose to publish a contact, tell them privately to
-rotate the credential. An anonymous reporter cannot be reached, so the
-credential's owner may never learn of the leak; delete quickly for that
-reason.
+Editing the body alone is not enough: GitHub keeps the edit history, which
+anyone can open. Act in this order:
+
+1. Edit the body to remove the secret, then open the edit history and delete
+   the earlier revision (write access needed). That takes it off the page at
+   once. A title cannot be scrubbed this way, because its old value stays in
+   the timeline; the intake builds titles only from test names, so this
+   matters only for issues opened through the GitHub form.
+2. Ask a repository admin to delete the issue, if deletion is enabled.
+3. Treat the secret as leaked regardless: everyone watching the repository was
+   emailed the original body. If the reporter chose to publish a contact,
+   tell them privately to rotate the credential. An anonymous reporter cannot
+   be reached, so the credential's owner may never learn of it.
+4. A session ID is a credential too: anyone holding it can read that session's
+   stored inputs. Ask a platform maintainer to delete that session from the
+   Inferno database.
 
 **Pausing the intake**
 
 - From the cluster (immediate, no restart):
   `kubectl --context sparkey -n prod-inferno exec deploy/inferno-redis -- redis-cli SET feedback:disabled 1`;
-  resume with `redis-cli DEL feedback:disabled`. Check with
+  resume with
+  `kubectl --context sparkey -n prod-inferno exec deploy/inferno-redis -- redis-cli DEL feedback:disabled`.
+  Check with
   `curl -s https://inferno.hl7.org.au/feedback/api/config`, which should read
   `{"enabled":false}` while paused.
-- Without cluster access, a repository admin can limit interactions to
+- Without cluster access, a repository maintainer or admin can limit interactions to
   collaborators for 24 hours (**Settings, Moderation options, Interaction
   limits**). That also blocks `inferno-feedback-bot`, which is not a
   collaborator, so account-free posts fail with "The issue could not be
