@@ -25,6 +25,11 @@ module InfernoPlatformTemplate
       PREVIEWS_PER_HOUR = 60
       ALL_PREVIEWS_PER_HOUR = 1000
       WITHDRAWALS_PER_HOUR = 20
+      # Event writes: [per source per hour, everyone per hour]. A connectathon room shares
+      # one address, so the per-source limits are sized for a room, not a person.
+      EVENT_LIMITS = {
+        register: [30, 300], submit: [120, 2000], report: [120, 1000], team: [60, 600]
+      }.freeze
       RESULTS = { 0 => :ok, 1 => :source_limited, 2 => :global_limited, 3 => :disabled }.freeze
 
       PUBLISH_SCRIPT = <<~LUA.freeze
@@ -79,6 +84,15 @@ module InfernoPlatformTemplate
       def admit_withdraw(ip, now: Time.now)
         keys = ["board:withdraw:#{digest(ip)}:#{now.to_i / 3600}"]
         eval_script(WITHDRAW_SCRIPT, keys, WITHDRAWALS_PER_HOUR)
+      end
+
+      # Event registrations, submissions, reports and listing changes. Same script and kill
+      # switch as previews: one bucket per kind, per source and overall.
+      def admit_event(kind, ip, now: Time.now)
+        source_limit, all_limit = EVENT_LIMITS.fetch(kind)
+        hour = now.to_i / 3600
+        keys = [DISABLED_KEY, "board:event:#{kind}:#{digest(ip)}:#{hour}", "board:event:#{kind}-all:#{hour}"]
+        eval_script(PREVIEW_SCRIPT, keys, source_limit, all_limit)
       end
 
       def disabled?

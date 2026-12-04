@@ -34,13 +34,16 @@ module InfernoPlatformTemplate
       UNAVAILABLE = 'The results board is temporarily unavailable. Please try again later.'.freeze
       NOT_OWNER = 'Only the owner of this test session can publish its result.'.freeze
 
-      def initialize(app, enabled: ResultsBoard.enabled?, store: nil, limiter: nil, builder: nil, clock: -> { Time.now })
+      # events: a Hash of event id => EventConfig::Event (default: the event files).
+      def initialize(app, enabled: ResultsBoard.enabled?, store: nil, limiter: nil, builder: nil, clock: -> { Time.now },
+                     events: nil)
         @app = app
         @enabled = enabled
         @store = store
         @limiter = limiter
         @builder = builder || SummaryBuilder.new
         @clock = clock
+        @events = events
       end
 
       def call(env)
@@ -74,9 +77,16 @@ module InfernoPlatformTemplate
         @limiter ||= Limiter.new
       end
 
+      def event_api
+        @event_api ||= EventApi.new(store: store, limiter: limiter, clock: @clock, events: @events,
+                                    evidence: EventEvidence.new(builder: @builder))
+      end
+
       def route(request, path)
         get = request.get? || request.head?
         case path
+        when %r{\A/board/api/events(?:/|\z)}, %r{\A/board/fhir/(?:Bundle|DocumentReference)/}
+          event_api.call(request, path)
         when '/board/api/config' then get ? config : method_not_allowed
         when '/board/api/preview' then request.post? ? write(request) { |data| preview(request, data) } : method_not_allowed
         when '/board/api/entries' then request.post? ? write(request) { |data| publish(request, data) } : method_not_allowed

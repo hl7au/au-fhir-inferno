@@ -22,6 +22,11 @@ module InfernoPlatformTemplate
     module Schema
       PUBLISHERS = :board_publishers
       ENTRIES = :board_entries
+      EVENT_STATES = :board_event_states
+      TEAMS = :board_teams
+      ATTEMPTS = :board_attempts
+      DOCUMENTS = :board_documents
+      REPORTS = :board_reports
 
       module_function
 
@@ -35,6 +40,14 @@ module InfernoPlatformTemplate
           db.transaction do
             create_publishers(db)
             create_entries(db)
+          end
+          # Event mode (stage 2): new tables only, each its own idempotent create.
+          db.transaction do
+            create_event_states(db)
+            create_teams(db)
+            create_attempts(db)
+            create_documents(db)
+            create_reports(db)
           end
         rescue Sequel::DatabaseError
           # Another pod won the create race between the existence check and the create.
@@ -105,6 +118,119 @@ module InfernoPlatformTemplate
           # sqlite (3.8+) and Postgres; superseded and withdrawn rows are kept as history.
           index [:publisher_id, :suite_id], unique: true, where: { status: 'published' },
                                             name: :board_entries_one_live
+        end
+      end
+
+      # One row per event id seen: the practice reset marker. last_reset_epoch is Unix
+      # seconds (an integer, so the compare-and-set in Store#practice_reset! is the same on
+      # sqlite and Postgres, which compare timestamps differently).
+      def create_event_states(db)
+        db.create_table?(EVENT_STATES) do
+          primary_key :id
+          String :event_id, size: 64, null: false, unique: true
+          Integer :last_reset_epoch, null: false
+          DateTime :created_at, null: false
+        end
+      end
+
+      # A team is a publisher registered in one event. token_digest is the SHA-256 of the
+      # team token (also the publisher's management token), unique so a bearer token finds
+      # its team; the token itself is shown once and never stored.
+      def create_teams(db)
+        db.create_table?(TEAMS) do
+          primary_key :id
+          String :public_id, size: 32, null: false, unique: true
+          String :event_id, size: 64, null: false
+          foreign_key :publisher_id, PUBLISHERS, null: false, on_delete: :cascade
+          String :token_digest, size: 64, null: false, unique: true
+          # Shown on the public event board, by the team's choice. Unlisted teams still
+          # submit and use the exchange, and their names are never public.
+          TrueClass :listed, null: false, default: true
+          DateTime :registered_at, null: false
+
+          index :event_id
+        end
+      end
+
+      # Every submission, scored or not. Outcomes and versions only: no session ID, no
+      # messages, no document (unless shared, which is board_documents).
+      def create_attempts(db)
+        db.create_table?(ATTEMPTS) do
+          primary_key :id
+          String :public_id, size: 32, null: false, unique: true
+          String :event_id, size: 64, null: false
+          foreign_key :team_id, TEAMS, null: false, on_delete: :cascade
+          # Made before practice_ends: wiped by practice resets and never on the live board.
+          TrueClass :practice, null: false, default: false
+          DateTime :submitted_at, null: false
+          # scored, failed or unscored_retry.
+          String :state, size: 16, null: false
+          # generated, retrieved or pasted (the scored path, or the path shown when none passed).
+          String :path, size: 16
+          Integer :score, null: false, default: 0
+          String :breakdown_json, text: true, null: false
+          String :suite_id, size: 255, null: false
+          String :suite_title, size: 255
+          String :ig_version, size: 64
+          String :kit_name, size: 128
+          String :kit_version, size: 64
+          String :inferno_core_version, size: 64
+          String :validator, size: 128
+          # The stage 1 summary of the session at submission and its SHA-256.
+          String :summary_json, text: true, null: false
+          String :evidence_digest, size: 64, null: false
+          # FeedbackReference.for(session_id), for maintainers' trace correlation. Never
+          # returned and never archived. Null for seeded attempts.
+          String :session_reference, size: 40
+
+          index [:event_id, :practice]
+          index :team_id
+        end
+      end
+
+      # A shared interop document: the one place FHIR content leaves a session. Stored as
+      # re-serialised JSON of the parsed Bundle (EventDocument), never raw bytes.
+      def create_documents(db)
+        db.create_table?(DOCUMENTS) do
+          primary_key :id
+          String :public_id, size: 32, null: false, unique: true
+          String :event_id, size: 64, null: false
+          foreign_key :team_id, TEAMS, null: false, on_delete: :cascade
+          foreign_key :attempt_id, ATTEMPTS, on_delete: :set_null
+          TrueClass :practice, null: false, default: false
+          # shared (the team's current document) or superseded by a later share.
+          String :status, size: 16, null: false
+          String :content_json, text: true, null: false
+          Integer :size_bytes, null: false
+          # The sections breakdown (counts and IG section codes) at share time.
+          String :sections_json, text: true, null: false
+          DateTime :shared_at, null: false
+
+          index [:event_id, :status]
+          index [:team_id], unique: true, where: { status: 'shared' }, name: :board_documents_one_shared
+        end
+      end
+
+      # A report by one team on loading another team's shared document. The screenshot is
+      # stored as bytes, its type detected from magic bytes (Screenshot).
+      def create_reports(db)
+        db.create_table?(REPORTS) do
+          primary_key :id
+          String :public_id, size: 32, null: false, unique: true
+          String :event_id, size: 64, null: false
+          foreign_key :document_id, DOCUMENTS, null: false, on_delete: :cascade
+          foreign_key :team_id, TEAMS, null: false, on_delete: :cascade
+          TrueClass :practice, null: false, default: false
+          # loaded, loaded_with_issues or failed_to_load.
+          String :outcome, size: 24, null: false
+          String :note, text: true
+          File :screenshot
+          String :screenshot_type, size: 16
+          Integer :screenshot_bytes
+          DateTime :created_at, null: false
+
+          index :document_id
+          index :event_id
         end
       end
     end

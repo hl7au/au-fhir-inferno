@@ -96,6 +96,20 @@ module InfernoPlatformTemplate
         value.gsub(/[\x00-\x1f\x7f]/, ' ').gsub(/\p{Cf}/, '').squeeze(' ').strip
       end
 
+      # An exchange report note: optional plain text, capped, with no web address, session
+      # link or markup characters that would read as a link. Rendered with textContent.
+      def note(value, max)
+        return nil if value.nil? || value == ''
+        raise Invalid, 'The note must be text.' unless value.is_a?(String)
+        raise Invalid, "The note is longer than #{max} characters." if value.length > max
+
+        text = value.gsub(/[\x00-\x09\x0b-\x1f\x7f]/, ' ').gsub(/\p{Cf}/, '').gsub(/[ \t]+/, ' ').strip
+        raise Invalid, 'Remove the web address from the note.' if text.match?(%r{://|\bwww\.}i)
+        raise Invalid, 'Remove the session link from the note.' if text.match?(FeedbackIntake::SESSION_URL)
+
+        text.empty? ? nil : text
+      end
+
       def slug(value)
         raise Invalid, 'The publisher reference is invalid.' unless value.is_a?(String) && value.match?(SLUG)
 

@@ -1,0 +1,29 @@
+# The demonstration event for the results board proof of concept. Synthetic teams only
+# (rake board:seed_demo); see docs/results-board.md for every key.
+id: au-ps-demo-2026
+name: AU PS practice track (demo)
+description: >-
+  A demonstration connectathon track for the AU Patient Summary. Teams generate or retrieve
+  an AU PS document from their own endpoint with the AU PS test kit, submit the test
+  session to score it, and load each other's shared documents in the interop exchange.
+  Every team and document here is synthetic demonstration data.
+starts_at: 2026-12-01T09:00:00+10:00
+ends_at: 2027-02-26T17:00:00+11:00
+practice_ends: 2026-11-30T09:00:00+10:00
+suites:
+  - au_ps_v100
+  - au_ps_v110_draft
+registration:
+  code_required: true
+  code_env: RESULTS_BOARD_EVENT_CODE_AU_PS_DEMO_2026
+scoring:
+  generated: 60
+  retrieved: 40
+  pasted: 10
+  per_section: 10
+  sections_cap: 100
+  must_support_max: 60
+interop: true
+archived: false
+archive_note: >-
+  Archived copy of a demonstration event. Teams, scores, documents and reports are synthetic.
