@@ -329,16 +329,19 @@ module InfernoPlatformTemplate
       end
 
       # Ranks teams. teams: rows with :id; attempts: rows with :team_id, :state, :score,
-      # :submitted_at, :id. Returns one hash per team, ranked teams first in rank order,
-      # then teams with no scored attempt (rank nil) by name.
-      def standings(teams, attempts)
+      # :submitted_at, :id (every attempt, or at least each team's best and latest);
+      # counts: team id => attempts made, when attempts is not all of them. Returns one hash
+      # per team (:team, :best, :latest, :attempt_count, :rank), ranked teams first in rank
+      # order, then teams with no scored attempt (rank nil) by name.
+      def standings(teams, attempts, counts: nil)
         by_team = attempts.group_by { |attempt| attempt[:team_id] }
         rows = teams.map do |team|
           mine = (by_team[team[:id]] || []).sort_by { |attempt| [attempt[:submitted_at], attempt[:id]] }
           scored = mine.select { |attempt| attempt[:state] == 'scored' }
           top = scored.map { |attempt| attempt[:score] }.max
           best = top && scored.find { |attempt| attempt[:score] == top }
-          { team: team, best: best, attempts: mine, latest: mine.last }
+          { team: team, best: best, latest: mine.last,
+            attempt_count: counts ? counts.fetch(team[:id], 0) : mine.size }
         end
         ranked, unranked = rows.partition { |row| row[:best] }
         ranked = ranked.sort_by { |row| [-row[:best][:score], row[:best][:submitted_at], row[:best][:id]] }

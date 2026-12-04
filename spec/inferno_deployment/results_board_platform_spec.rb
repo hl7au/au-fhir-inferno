@@ -44,6 +44,18 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard, :results_board do
         .to raise_error(Sequel::UniqueConstraintViolation)
     end
 
+    it 'backfills the required-test counts of entries published before the count columns' do
+      publisher = old_publisher('counted')
+      summary = { 'totals' => { 'required' => { 'pass' => 7, 'fail' => 2, 'error' => 0, 'skip' => 1, 'omit' => 0,
+                                                'not_run' => 3 } } }
+      old[:board_entries].insert(public_id: 'E' * 22, publisher_id: publisher, suite_id: 'au_core_v200', suite_title: 'X',
+                                 run_finished_at: now, published_at: now, expires_at: now + 86_400, status: 'published',
+                                 scope: 'partial', summary_json: JSON.generate(summary), evidence_digest: 'c' * 64)
+      2.times { RB::Schema.ensure!(old) }
+      expect(old[:board_entries].select_map(%i[required_pass required_fail required_skip required_not_run]))
+        .to eq([[7, 2, 1, 3]])
+    end
+
     it 'deletes the content of documents superseded before tombstones existed' do
       team = old[:board_teams].insert(public_id: 'T' * 22, event_id: 'some-event', publisher_id: old_publisher('team'),
                                       token_digest: 'b' * 64, listed: true, registered_at: now)

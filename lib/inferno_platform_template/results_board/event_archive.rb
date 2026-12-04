@@ -35,8 +35,8 @@ module InfernoPlatformTemplate
         leaderboard = Presenter.leaderboard(@event, @store.standings(@event.id, practice: false), '', @now)
         leaderboard.delete(:eventUrl)
 
-        document_rows = @store.shared_documents(@event.id, practice: false)
-        report_rows = @store.event_reports(@event.id, practice: false)
+        document_rows = @store.shared_documents(@event.id, practice: false, limit: nil)
+        report_rows = @store.event_reports(@event.id, practice: false, limit: nil)
         documents = document_rows.map do |row|
           count = report_rows.count { |report| report[:document_id] == row[:id] }
           Presenter.document(row, '', report_count: count)
@@ -46,7 +46,7 @@ module InfernoPlatformTemplate
         reports = report_rows.map { |row| archived_report(row) }
 
         document_rows.each do |row|
-          written << file("documents/#{row[:public_id]}.json", row[:content_json])
+          written << file("documents/#{row[:public_id]}.json", @store.document_content(row[:id]))
         end
         report_rows.each do |row|
           shot = @store.screenshot(row[:public_id])

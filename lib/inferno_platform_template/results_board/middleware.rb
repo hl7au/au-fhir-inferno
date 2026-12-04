@@ -183,7 +183,7 @@ module InfernoPlatformTemplate
         end
 
         now = @clock.call
-        rows = store.live_entries(suite_id: suite_id, now: now)
+        rows = store.live_entries(suite_id: suite_id, now: now, limit: Store::SEARCH_LIMIT, summaries: true)
         self_url = "#{request.base_url}/board/fhir/TestReport?testscript=#{suite_id}"
         fhir(200, FhirMapper.search_bundle(rows, request.base_url, self_url, now))
       end

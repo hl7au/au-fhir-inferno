@@ -154,9 +154,9 @@ module InfernoPlatformTemplate
 
       def exchange(request, event)
         practice = practice_board?(event)
-        counts = @store.event_reports(event.id, practice: practice).group_by { |row| row[:document_id] }
+        counts = @store.report_counts(event.id, practice: practice)
         documents = @store.shared_documents(event.id, practice: practice).map do |row|
-          Presenter.document(row, request.base_url, report_count: (counts[row[:id]] || []).size)
+          Presenter.document(row, request.base_url, report_count: counts.fetch(row[:id], 0))
         end
         json(200, event: { id: event.id, name: event.name, state: event.state(now), interop: event.interop },
                   exchangeNote: EXCHANGE_UNSCORED, notice: NOTICE, documents: documents,
@@ -211,7 +211,7 @@ module InfernoPlatformTemplate
       # A shared document. Registration-gated: only a team in the same event, presenting its
       # token, while the event is not archived (the archive carries its own copy).
       def bundle(request, id)
-        document = id.match?(PUBLIC_ID) ? @store.find_document(id) : nil
+        document = id.match?(PUBLIC_ID) ? @store.find_document(id, content: true) : nil
         return fhir(404, FhirMapper.operation_outcome('not-found', 'No such shared document.')) if document.nil?
 
         event = events[document[:event_id]]
@@ -330,7 +330,7 @@ module InfernoPlatformTemplate
 
         listed_rank = team[:listed] && mine[:rank] ? standings.select { |row| row[:team][:listed] && row[:rank] }.index(mine)&.+(1) : nil
         { listed: team[:listed] ? true : false, rank: listed_rank, score: mine[:best]&.[](:score),
-          reachedAt: mine[:best] ? Presenter.iso(mine[:best][:submitted_at]) : nil, attempts: mine[:attempts].size,
+          reachedAt: mine[:best] ? Presenter.iso(mine[:best][:submitted_at]) : nil, attempts: mine[:attempt_count],
           board: practice ? 'practice' : 'event' }
       end
 

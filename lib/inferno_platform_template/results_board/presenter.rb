@@ -51,13 +51,13 @@ module InfernoPlatformTemplate
         row[:status] == 'withdrawn'
       end
 
-      # A board row: names, scope and counts only. No rank, score or position.
+      # A board row: names, scope and required counts only. No rank, score or position. Read
+      # from the denormalised count columns, never from summary_json.
       def board_row(row, base_url, now = Time.now)
-        doc = summary(row)
         {
           id: row[:public_id], url: entry_url(base_url, row[:public_id]),
           publisher: publisher(row[:publisher]), scope: row[:scope], state: state(row, now),
-          totals: doc['totals'],
+          totals: { 'required' => Schema::REQUIRED_COUNTS.to_h { |outcome, column| [outcome, row[column].to_i] } },
           kit: { name: row[:kit_name], version: row[:kit_version] },
           ig: { shortName: row[:ig_short_name], package: row[:ig_package], version: row[:ig_version] },
           runFinishedAt: iso(row[:run_finished_at]), publishedAt: iso(row[:published_at]),

@@ -35,7 +35,16 @@ references `test_sessions`, so session purges do not touch board entries.
 
 ## Routes
 
-Reads (public, `Cache-Control: no-store` except the badge):
+Reads (public, `Cache-Control: no-store` except the badge). Every list route returns at
+most 500 rows (`Store::LIST_LIMIT`) in a stable order and reads only the columns it shows:
+a board lists its 500 most recently published live entries (then alphabetically), using
+required-test counts copied into `board_entries` at publish (backfilled at boot for older
+rows) rather than parsing each summary; a TestReport search returns at most 50
+(`Store::SEARCH_LIMIT`), the most recent first, since each is a whole TestReport; the
+leaderboard ranks every listed team from one best and one latest attempt per team and lists
+the first 500; the exchange, report lists and a team's own attempts (its latest 500) never
+read document content or summaries. Reads are not rate limited by the board; that belongs at
+the gateway in front of it.
 
 - `GET /board/api/config`: enabled, paused (kill switch, or Redis unreachable), notice
 - `GET /board/api/boards`: suites with at least one live entry

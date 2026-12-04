@@ -115,7 +115,7 @@ module InfernoPlatformTemplate
           rank: row[:rank], team: team_public(row[:team]),
           score: best ? best[:score] : nil, path: best&.[](:path), pathLabel: best && PATH_LABELS[best[:path]],
           breakdown: best ? breakdown(best) : nil, reachedAt: best ? iso(best[:submitted_at]) : nil,
-          attempts: row[:attempts].size,
+          attempts: row[:attempt_count],
           latestState: latest&.[](:state), latestUnscored: latest ? latest[:state] == 'unscored_retry' : false,
           kit: best && { name: best[:kit_name], version: best[:kit_version] },
           suite: best && { id: best[:suite_id], title: best[:suite_title] }, igVersion: best&.[](:ig_version),
@@ -124,6 +124,7 @@ module InfernoPlatformTemplate
         }
       end
 
+      # Ranks are computed over every listed team; at most Store::LIST_LIMIT rows are listed.
       def leaderboard(event, standings, base_url, now = Time.now)
         listed = standings.select { |row| row[:team][:listed] }
         ranked = 0
@@ -131,7 +132,7 @@ module InfernoPlatformTemplate
           # Ranks among listed teams only: an unlisted team never takes a visible place.
           ranked += 1 if row[:rank]
           standing(row).merge(rank: row[:rank] ? ranked : nil)
-        end
+        end.first(Store::LIST_LIMIT)
         {
           event: { id: event.id, name: event.name, state: event.state(now), practice: event.practice?(now) },
           board: event.practice?(now) ? 'practice' : 'event',

@@ -15,6 +15,7 @@
 #
 # A later change to these tables adds a new, separately idempotent step below (an
 # add_column guarded by a column check), never an edit to an existing create_table?.
+require 'json'
 require 'sequel'
 
 module InfernoPlatformTemplate
@@ -53,6 +54,7 @@ module InfernoPlatformTemplate
           db.transaction { add_publisher_name_keys(db) }
           db.transaction { empty_replaced_documents(db) }
           db.transaction { one_report_per_team(db) }
+          db.transaction { add_entry_required_counts(db) }
         rescue Sequel::DatabaseError
           # Another pod won the create race between the existence check and the create.
           # A second pass sees the tables and does nothing.
@@ -170,6 +172,22 @@ module InfernoPlatformTemplate
         latest = db[REPORTS].group(:document_id, :team_id).select { max(:id) }
         db[REPORTS].exclude(id: latest).delete
         db.alter_table(REPORTS) { add_index %i[document_id team_id], unique: true, name: :board_reports_one_per_team }
+      end
+
+      # The required-test counts by outcome, copied out of summary_json at publish, so a board
+      # list reads a few integers per row instead of parsing every summary. Rows written
+      # before the columns existed are backfilled from their summary (only rows still null,
+      # so this is idempotent).
+      REQUIRED_COUNTS = %w[pass fail error skip omit not_run].to_h { |outcome| [outcome, :"required_#{outcome}"] }.freeze
+
+      def add_entry_required_counts(db)
+        unless column?(db, ENTRIES, :required_pass)
+          db.alter_table(ENTRIES) { REQUIRED_COUNTS.each_value { |column| add_column column, Integer } }
+        end
+        db[ENTRIES].where(required_pass: nil).select(:id, :summary_json).all.each do |row|
+          required = JSON.parse(row[:summary_json]).dig('totals', 'required') || {}
+          db[ENTRIES].where(id: row[:id]).update(REQUIRED_COUNTS.to_h { |outcome, column| [column, required[outcome].to_i] })
+        end
       end
 
       # One row per event id seen: the practice reset marker. last_reset_epoch is Unix

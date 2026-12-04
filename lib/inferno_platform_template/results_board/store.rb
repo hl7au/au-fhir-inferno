@@ -22,6 +22,15 @@ module InfernoPlatformTemplate
                    'otherwise choose different names.'.freeze
 
       STATUSES = %w[published superseded withdrawn].freeze
+      # The most rows any list route returns, in a stable order. Reads are not rate limited
+      # here; that belongs at the gateway.
+      LIST_LIMIT = 500
+      # A TestReport search returns whole TestReports, so it returns fewer.
+      SEARCH_LIMIT = 50
+      # What a board list shows of an entry: no summary_json.
+      LIST_COLUMNS = (%i[id public_id publisher_id suite_id suite_title ig_short_name ig_package ig_version kit_name
+                         kit_version scope status run_finished_at published_at expires_at] +
+                      Schema::REQUIRED_COUNTS.values).freeze
 
       def self.token_digest(token)
         Digest::SHA256.hexdigest(token.to_s)
@@ -132,6 +141,7 @@ module InfernoPlatformTemplate
             expires_at: local(expiry_for(run_finished_at)),
             status: status, status_changed_at: status == 'published' ? nil : published_at,
             scope: summary.fetch('scope'),
+            **Schema::REQUIRED_COUNTS.to_h { |outcome, column| [column, summary.dig('totals', 'required', outcome).to_i] },
             summary_json: SummaryBuilder.canonical_json(summary),
             evidence_digest: SummaryBuilder.digest(summary),
             session_reference: session_reference
@@ -166,24 +176,38 @@ module InfernoPlatformTemplate
       end
 
       # Live (published, unexpired) entries for a suite, alphabetical by organisation then
-      # product. Sorted here rather than in SQL so sqlite and Postgres collate alike.
-      def live_entries(suite_id: nil, now: @clock.call)
-        scope = entries.where(status: 'published')
+      # product: at most `limit`, the most recently published if there are more. Only
+      # LIST_COLUMNS are read, unless summaries: true (the TestReport search). Expiry is
+      # compared in SQL against a local time, which both databases store and compare the
+      # same way (see initialize), and checked again here. The alphabetical sort is done here
+      # rather than in SQL so sqlite and Postgres collate alike.
+      def live_entries(suite_id: nil, now: @clock.call, limit: LIST_LIMIT, summaries: false)
+        scope = live_scope(now)
         scope = scope.where(suite_id: suite_id.to_s) if suite_id
-        rows = scope.all.select { |row| row[:expires_at] > now }
+        columns = summaries ? LIST_COLUMNS + %i[summary_json evidence_digest inferno_core_version validator
+                                               terminology_server status_changed_at suite_version] : LIST_COLUMNS
+        rows = scope.select(*columns).order(Sequel.desc(:published_at), Sequel.desc(:id)).limit(limit).all
+                    .select { |row| row[:expires_at] > now }
         publisher_rows = publishers.where(id: rows.map { |row| row[:publisher_id] }.uniq).to_h { |row| [row[:id], row] }
         rows.each { |row| row[:publisher] = publisher_rows.fetch(row[:publisher_id]) }
             .sort_by { |row| [row[:publisher][:organisation].downcase, row[:publisher][:product].downcase, row[:public_id]] }
       end
 
-      # One row per suite with at least one live entry.
+      # One row per suite with at least one live entry, counted in SQL, at most LIST_LIMIT.
       def boards(now: @clock.call)
-        live_entries(now: now).group_by { |row| row[:suite_id] }.map do |suite_id, rows|
-          latest = rows.max_by { |row| row[:published_at] }
+        counts = live_scope(now).group(:suite_id).order(:suite_id).limit(LIST_LIMIT).select(
+          :suite_id, Sequel.function(:count, :id).as(:entry_count),
+          Sequel.function(:sum, Sequel.case({ { scope: 'full_suite' } => 1 }, 0)).as(:full_suite_count),
+          Sequel.function(:max, :id).as(:latest_id)
+        ).all
+        latest = entries.where(id: counts.map { |row| row[:latest_id] })
+                        .select(:id, :suite_title, :ig_short_name, :ig_package, :ig_version).to_hash(:id)
+        counts.map do |row|
+          title = latest.fetch(row[:latest_id])
           {
-            suite_id: suite_id, suite_title: latest[:suite_title], ig_short_name: latest[:ig_short_name],
-            ig_package: latest[:ig_package], ig_version: latest[:ig_version], entry_count: rows.size,
-            full_suite_count: rows.count { |row| row[:scope] == 'full_suite' }
+            suite_id: row[:suite_id], suite_title: title[:suite_title], ig_short_name: title[:ig_short_name],
+            ig_package: title[:ig_package], ig_version: title[:ig_version], entry_count: row[:entry_count].to_i,
+            full_suite_count: row[:full_suite_count].to_i
           }
         end.sort_by { |board| [board[:ig_short_name].to_s, board[:suite_id]] }
       end
@@ -198,6 +222,10 @@ module InfernoPlatformTemplate
 
       def local(time)
         time.getlocal
+      end
+
+      def live_scope(now)
+        entries.where(status: 'published').where { expires_at > Sequel.lit('?', now.getlocal) }
       end
 
       def attach_publisher(row)

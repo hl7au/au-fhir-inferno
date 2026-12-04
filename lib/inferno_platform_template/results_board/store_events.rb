@@ -70,9 +70,13 @@ module InfernoPlatformTemplate
         find_team(team_id)
       end
 
+      # Every team in an event, oldest first, with its publisher's public names. One small
+      # row per team (standings rank over all of them; the leaderboard shows LIST_LIMIT).
       def event_teams(event_id)
-        rows = teams.where(event_id: event_id.to_s).all
-        publisher_rows = publishers.where(id: rows.map { |row| row[:publisher_id] }).to_h { |row| [row[:id], row] }
+        rows = teams.where(event_id: event_id.to_s).select(:id, :public_id, :event_id, :publisher_id, :listed, :registered_at)
+                    .order(:id).all
+        publisher_rows = publishers.where(id: rows.map { |row| row[:publisher_id] })
+                                   .select(:id, :organisation, :product, :synthetic, :slug).to_hash(:id)
         rows.map { |row| merge_publisher(row, publisher_rows.fetch(row[:publisher_id])) }
       end
 
@@ -94,18 +98,27 @@ module InfernoPlatformTemplate
         attempts.where(id: id).first
       end
 
-      def event_attempts(event_id, practice:)
-        attempts.where(event_id: event_id.to_s, practice: practice).order(:submitted_at, :id).all
-      end
+      # What an attempt list or leaderboard shows: no summary_json.
+      ATTEMPT_COLUMNS = %i[id public_id event_id team_id practice submitted_at state path score breakdown_json suite_id
+                           suite_title ig_version kit_name kit_version inferno_core_version validator
+                           evidence_digest].freeze
 
+      # A team's own attempts, oldest first: the latest LIST_LIMIT.
       def team_attempts(team_id)
-        attempts.where(team_id: team_id).order(:submitted_at, :id).all
+        attempts.where(team_id: team_id).select(*ATTEMPT_COLUMNS)
+                .order(Sequel.desc(:submitted_at), Sequel.desc(:id)).limit(LIST_LIMIT).all.reverse
       end
 
       # Ranked standings for an event: listed and unlisted teams alike, each with its best
-      # attempt, attempts and latest attempt (EventScoring.standings). Callers filter.
+      # attempt, latest attempt and attempt count (EventScoring.standings). Callers filter.
+      # Reads one best and one latest attempt per team (window functions, on both sqlite
+      # and Postgres) and a count per team, never every attempt.
       def standings(event_id, practice:)
-        EventScoring.standings(event_teams(event_id), event_attempts(event_id, practice: practice))
+        scope = attempts.where(event_id: event_id.to_s, practice: practice)
+        best = first_per_team(scope.where(state: 'scored'), [Sequel.desc(:score), :submitted_at, :id])
+        latest = first_per_team(scope, [Sequel.desc(:submitted_at), Sequel.desc(:id)])
+        counts = scope.group_and_count(:team_id).to_hash(:team_id, :count)
+        EventScoring.standings(event_teams(event_id), (best + latest).uniq { |row| row[:id] }, counts: counts)
       end
 
       # ---- shared documents ----
@@ -146,16 +159,34 @@ module InfernoPlatformTemplate
         documents.where(team_id: team_id, status: 'shared').select(:public_id, :shared_at).first
       end
 
-      def find_document(public_id)
-        row = documents.where(public_id: public_id.to_s).first
+      # A document with its team; content_json only when asked for (the Bundle read).
+      def find_document(public_id, content: false)
+        columns = content ? DOCUMENT_COLUMNS + [:content_json] : DOCUMENT_COLUMNS
+        row = documents.where(public_id: public_id.to_s).select(*columns).first
         row && row.merge(team: find_team(row[:team_id]))
       end
 
-      # Current shared documents in an event, oldest share first.
-      def shared_documents(event_id, practice:)
+      # What the exchange list shows of a document: no content_json.
+      DOCUMENT_COLUMNS = %i[id public_id event_id team_id attempt_id practice status size_bytes sections_json
+                            shared_at].freeze
+
+      # Current shared documents in an event, oldest share first, at most `limit` (nil for
+      # the archive, which copies them all). Content is read one document at a time with
+      # document_content.
+      def shared_documents(event_id, practice:, limit: LIST_LIMIT)
         rows = documents.where(event_id: event_id.to_s, status: 'shared', practice: practice)
-                        .order(:shared_at, :id).all
-        attach_teams(rows)
+                        .select(*DOCUMENT_COLUMNS).order(:shared_at, :id)
+        attach_teams((limit ? rows.limit(limit) : rows).all)
+      end
+
+      def document_content(id)
+        documents.where(id: id).get(:content_json)
+      end
+
+      # document row id => number of reports on it, for an event.
+      def report_counts(event_id, practice:)
+        reports.where(event_id: event_id.to_s, practice: practice).group_and_count(:document_id)
+               .to_hash(:document_id, :count)
       end
 
       # ---- reports ----
@@ -198,12 +229,14 @@ module InfernoPlatformTemplate
       end
 
       def document_reports(document_id)
-        attach_report_rows(reports.where(document_id: document_id).select(*report_columns).order(:created_at, :id).all)
+        attach_report_rows(reports.where(document_id: document_id).select(*report_columns).order(:created_at, :id)
+                                  .limit(LIST_LIMIT).all)
       end
 
-      def event_reports(event_id, practice:)
-        attach_report_rows(reports.where(event_id: event_id.to_s, practice: practice)
-                                  .select(*report_columns).order(:created_at, :id).all)
+      # An event's reports, oldest first, at most `limit` (nil for the archive).
+      def event_reports(event_id, practice:, limit: LIST_LIMIT)
+        rows = reports.where(event_id: event_id.to_s, practice: practice).select(*report_columns).order(:created_at, :id)
+        attach_report_rows((limit ? rows.limit(limit) : rows).all)
       end
 
       # A team deletes its own report.
@@ -281,6 +314,14 @@ module InfernoPlatformTemplate
 
       private
 
+      # The first row per team in `order`, narrow columns only.
+      def first_per_team(scope, order)
+        ranked = scope.select(*ATTEMPT_COLUMNS) do
+          [Sequel.function(:row_number).over(partition: :team_id, order: order).as(:place)]
+        end
+        db.from(ranked.as(:ranked)).where(place: 1).select(*ATTEMPT_COLUMNS).all
+      end
+
       def guard_practice!(event, now)
         return unless event.practice_ends.nil? || now >= event.practice_ends
 
@@ -312,7 +353,7 @@ module InfernoPlatformTemplate
       end
 
       def find_document_by_id(id)
-        row = documents.where(id: id).first
+        row = documents.where(id: id).select(*DOCUMENT_COLUMNS).first
         row && row.merge(team: find_team(row[:team_id]))
       end
 

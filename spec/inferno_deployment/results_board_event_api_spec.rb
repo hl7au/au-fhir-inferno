@@ -596,6 +596,66 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
     end
   end
 
+  describe 'list reads' do
+    def capture_sql
+      statements = []
+      db = Inferno::Application['db.connection']
+      logger = Class.new do
+        %i[debug info].each { |level| define_method(level) { |message| statements << message } }
+        %i[warn error].each { |level| define_method(level) { |*| nil } }
+      end.new
+      db.loggers << logger
+      yield
+      statements
+    ensure
+      db.loggers.delete(logger)
+    end
+
+    it 'never reads summary or document content for a list, and selects named columns only' do
+      owner = registered('Team Owner (synthetic)')
+      reader = registered('Team Reader (synthetic)')
+      document_id = body(submit(event_session, owner, share: true, synthetic: true))['document']['id']
+      submit(event_session, reader)
+      event_post(app, "#{base}/reports", { documentId: document_id, outcome: 'loaded', consent: { publicReport: true } },
+                 token: reader)
+      board_app = RB::Middleware.new(->(_env) { [404, {}, []] }, enabled: true, limiter: board_limiter)
+      board_post(board_app, '/board/api/entries', sessionId: board_session.id, publisher: declaration, consent: consent)
+
+      statements = capture_sql do
+        ["#{base}/leaderboard", "#{base}/exchange", "#{base}/reports", "#{base}/reports?document=#{document_id}",
+         '/board/api/boards', '/board/api/boards/au_core_v200'].each { |path| expect(event_get(app, path).status).to eq(200) }
+        expect(event_get(app, "#{base}/team", token: owner).status).to eq(200)
+      end
+      board_reads = statements.grep(/board_(attempts|entries|documents|reports)/)
+      expect(board_reads).not_to be_empty
+      expect(board_reads.grep(/summary_json|content_json|"screenshot"(?!_)|SELECT \*/)).to eq([])
+    end
+
+    it 'caps every list route at Store::LIST_LIMIT rows in a stable order' do
+      stub_const('InfernoPlatformTemplate::ResultsBoard::Store::LIST_LIMIT', 2)
+      tokens = %w[Alpha Bravo Charlie].map { |name| registered("Team #{name} (synthetic)") }
+      documents = tokens.map { |token| body(submit(event_session, token, share: true, synthetic: true))['document']['id'] }
+      [tokens[1], tokens[2]].each do |token|
+        event_post(app, "#{base}/reports", { documentId: documents[0], outcome: 'loaded', consent: { publicReport: true } },
+                   token: token)
+      end
+      event_post(app, "#{base}/reports", { documentId: documents[1], outcome: 'loaded', consent: { publicReport: true } },
+                 token: tokens[0])
+      expect(body(event_get(app, "#{base}/leaderboard"))['teams'].size).to eq(2)
+      expect(body(event_get(app, "#{base}/exchange"))['documents'].map { |doc| doc['id'] }).to eq(documents.first(2))
+      expect(body(event_get(app, "#{base}/reports"))['reports'].size).to eq(2)
+
+      board_app = RB::Middleware.new(->(_env) { [404, {}, []] }, enabled: true, limiter: board_limiter)
+      %w[One Two Three].each do |name|
+        board_post(board_app, '/board/api/entries', sessionId: board_session.id,
+                                                    publisher: declaration(organisation: "Synthetic Vendor #{name}"), consent: consent)
+      end
+      entries = body(board_get(board_app, '/board/api/boards/au_core_v200'))['entries']
+      expect(entries.map { |entry| entry['publisher']['organisation'] }).to eq(['Synthetic Vendor Three', 'Synthetic Vendor Two'])
+      expect(entries.first['totals']['required']).to include('pass' => 3)
+    end
+  end
+
   describe 'event reads' do
     it 'describes the event, its state and its rules from its own points, with the game notice' do
       custom = event_config(scoring: { 'generated' => 75, 'per_section' => 5 })
