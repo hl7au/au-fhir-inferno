@@ -120,18 +120,22 @@ module InfernoPlatformTemplate
         true
       end
 
+      # A withdrawn entry answers with its id, status and date only (Presenter.withdrawn).
+      # A superseded one keeps its content: its publisher replaced it rather than withdrew it.
       def entry(request, id)
         row = id.match?(PUBLIC_ID) ? store.find_entry(id) : nil
         return json(404, error: 'No such entry.') if row.nil?
+        return json(200, Presenter.withdrawn(row)) if Presenter.withdrawn?(row)
 
         json(200, Presenter.entry(row, request.base_url, @clock.call))
       end
 
       # The stored summary document byte for byte, so SHA-256 of this body is the
-      # entry's evidence digest.
+      # entry's evidence digest. Gone once withdrawn.
       def summary(id)
         row = id.match?(PUBLIC_ID) ? store.find_entry(id) : nil
         return json(404, error: 'No such entry.') if row.nil?
+        return json(410, Presenter.withdrawn(row)) if Presenter.withdrawn?(row)
 
         [200, JSON_HEADERS.dup, [row[:summary_json]]]
       end
@@ -167,6 +171,7 @@ module InfernoPlatformTemplate
       def test_report(request, id)
         row = id.match?(PUBLIC_ID) ? store.find_entry(id) : nil
         return fhir(404, FhirMapper.operation_outcome('not-found', 'No such TestReport.')) if row.nil?
+        return fhir(410, FhirMapper.withdrawn_outcome(row)) if Presenter.withdrawn?(row)
 
         fhir(200, FhirMapper.test_report(row, request.base_url, @clock.call))
       end

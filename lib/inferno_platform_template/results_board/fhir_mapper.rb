@@ -8,9 +8,10 @@
 #                              or were omitted
 #                      pending otherwise (a partial run, or required tests skipped): the
 #                              outcome is undecided, not passed
-#   TestReport.status  completed for live, expired and superseded entries;
-#                      entered-in-error for a withdrawn entry, so a consumer that ignores
-#                      the board-status extension still stops relying on it
+#   TestReport.status  completed for live, expired and superseded entries. A withdrawn
+#                      entry is not a TestReport any more: its read answers 410 Gone with
+#                      an OperationOutcome giving only its id and the date, and searches
+#                      never return it
 #   test.action.assert.result  pass, fail, error; skip for skip, omit and not run (the
 #                      exact Inferno outcome is in the inferno-outcome extension)
 # There is no TestReport.score: the board does not score.
@@ -34,7 +35,7 @@ module InfernoPlatformTemplate
           extension: extensions(entry),
           identifier: { system: "#{BASE_URL}/entry", value: entry[:id] },
           name: entry[:tested],
-          status: entry[:status] == 'withdrawn' ? 'entered-in-error' : 'completed',
+          status: 'completed',
           testScript: {
             identifier: { system: "#{BASE_URL}/suite", value: "#{entry.dig(:suite, 'id')}|#{entry.dig(:suite, 'version')}" },
             display: "#{entry.dig(:suite, 'title')} (#{entry.dig(:kit, 'name')} #{entry.dig(:kit, 'version')})"
@@ -129,6 +130,12 @@ module InfernoPlatformTemplate
             }]
           }]
         }
+      end
+
+      def withdrawn_outcome(row)
+        withdrawn = Presenter.withdrawn(row)
+        operation_outcome('deleted', "TestReport #{withdrawn[:id]} was withdrawn by its publisher" \
+                                     "#{withdrawn[:statusChangedAt] ? " on #{withdrawn[:statusChangedAt]}" : ''}.")
       end
 
       def operation_outcome(code, text)

@@ -9,7 +9,8 @@
 # A publish counts against its source (an IPv4 address or an IPv6 /64) and then against
 # hourly and daily totals, which move only for an admitted publish, so a source already
 # over its own limit cannot exhaust them. Previews and withdrawals have their own buckets.
-# Withdrawals ignore the kill switch: taking an entry down only reduces what is public.
+# Withdrawals ignore the kill switch: a withdrawn entry's reads answer with its id, status
+# and date only, so taking an entry down only ever reduces what is public.
 # Callers fail closed on RedisClient::Error.
 require 'digest'
 require 'redis-client'

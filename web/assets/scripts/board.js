@@ -227,6 +227,12 @@
     if (!ENTRY_ID.test(id)) return fail('This entry reference is not valid.');
     const { ok, status, data } = await getJson('/board/api/entries/' + encodeURIComponent(id));
     if (!ok || !data) return fail(status === 404 ? 'There is no entry with this reference.' : 'This entry could not be loaded. Please try again later.');
+    if (data.status === 'withdrawn') {
+      $('board-title').textContent = 'Withdrawn entry';
+      document.title = 'Results board: withdrawn entry';
+      const on = date(data.statusChangedAt);
+      return fail(`This entry was withdrawn by its publisher${on ? ` on ${on}` : ''}.`);
+    }
 
     const publisher = data.publisher || {};
     const product = [str(publisher.product), str(publisher.productVersion)].filter(Boolean).join(' ');
@@ -238,7 +244,6 @@
       crumb.href = '/board/suite/?id=' + encodeURIComponent(data.suite.id);
     }
     const states = {
-      withdrawn: `Withdrawn by the publisher on ${date(data.statusChangedAt)}. Kept for the record; not on the board.`,
       superseded: `Superseded on ${date(data.statusChangedAt)} by a newer entry from this publisher for the same suite.`,
       expired: `Expired on ${date(data.expiresAt)}. Kept for the record; not on the board.`
     };
@@ -285,7 +290,7 @@
     $('board-json').href = '/board/api/entries/' + encodeURIComponent(id);
     $('board-summary').href = '/board/api/entries/' + encodeURIComponent(id) + '/summary';
     $('board-testreport').href = '/board/fhir/TestReport/' + encodeURIComponent(id);
-    show('board-withdraw', data.status !== 'withdrawn');
+    show('board-withdraw', true);
     show('board-entry');
 
     $('board-withdraw-form').addEventListener('submit', async (event) => {

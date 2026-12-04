@@ -40,9 +40,17 @@ Reads (public, `Cache-Control: no-store` except the badge):
 - `GET /board/api/config`: enabled, paused (kill switch, or Redis unreachable), notice
 - `GET /board/api/boards`: suites with at least one live entry
 - `GET /board/api/boards/:suite_id`: live, unexpired entries, alphabetical, no rank or score
-- `GET /board/api/entries/:id`: the public entry; expired, superseded and withdrawn entries stay readable and say so
+- `GET /board/api/entries/:id`: the public entry; expired and superseded entries stay readable by id and say so
 - `GET /board/api/entries/:id/summary`: the stored summary document byte for byte; its SHA-256 is the evidence digest
 - `GET /board/fhir/metadata`, `GET /board/fhir/TestReport/:id`, `GET /board/fhir/TestReport?testscript=<suite id>`
+
+A withdrawn entry answers every read with its id, the status `withdrawn` and the date only:
+no names, counts, tests or digest. The entry route returns that with 200 (the page shows
+"This entry was withdrawn by its publisher"), the summary with 410, and the TestReport read
+with 410 and an OperationOutcome; boards and searches leave it out, and its badge says
+"withdrawn". A superseded entry is different by choice: its publisher replaced it rather
+than withdrew it, so it stays readable by direct id with its content, flagged superseded,
+off every board, and with no link to the entry that replaced it.
 - `GET /board/badges/:id.svg`: `max-age=300`, no cookie
 
 Writes (same-origin `Origin`, JSON, 4 KB body cap, Redis limits, fail closed, bodies and

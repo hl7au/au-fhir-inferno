@@ -227,10 +227,42 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::Middleware, :results_board
       response = withdraw(id, published['managementToken'])
       expect(response.status).to eq(200)
       expect(body(response)['status']).to eq('withdrawn')
-      expect(body(board_get(middleware, "/board/api/entries/#{id}"))).to include('status' => 'withdrawn')
       expect(board_get(middleware, "/board/badges/#{id}.svg").body).to include('withdrawn')
       expect(body(board_get(middleware, '/board/api/boards'))['boards']).to be_empty
-      expect(body(board_get(middleware, "/board/fhir/TestReport/#{id}"))['status']).to eq('entered-in-error')
+    end
+
+    it 'answers every read of a withdrawn entry with its id, status and date only' do
+      published = body(publish)
+      id = published['id']
+      withdraw(id, published['managementToken'])
+
+      entry = board_get(middleware, "/board/api/entries/#{id}")
+      expect(entry.status).to eq(200)
+      expect(body(entry).keys).to contain_exactly('id', 'status', 'statusChangedAt')
+      expect(body(entry)).to include('id' => id, 'status' => 'withdrawn')
+      summary = board_get(middleware, "/board/api/entries/#{id}/summary")
+      expect([summary.status, body(summary).keys.sort]).to eq([410, %w[id status statusChangedAt]])
+      report = board_get(middleware, "/board/fhir/TestReport/#{id}")
+      expect([report.status, body(report)['resourceType']]).to eq([410, 'OperationOutcome'])
+      search = body(board_get(middleware, '/board/fhir/TestReport?testscript=au_core_v200'))
+      expect(search['total']).to eq(0)
+      expect(body(board_get(middleware, '/board/api/boards/au_core_v200'))['entries']).to be_empty
+      badge = board_get(middleware, "/board/badges/#{id}.svg").body
+
+      everything = [entry, summary, report].map(&:body).join + badge + search.to_s
+      expect(everything).not_to include('Synthetic Vendor Test')
+      expect(everything).not_to include('Test EMR')
+      expect(everything).not_to include(board_tests.first.id.to_s)
+      expect(everything).not_to include(RB::Store.new.entries.first[:evidence_digest])
+    end
+
+    it 'keeps a superseded entry readable by id with its content, off the board and with no link to its successor' do
+      first = body(publish)
+      second = body(publish(publisherSlug: first['publisherSlug'], managementToken: first['managementToken'], publisher: nil))
+      entry = body(board_get(middleware, "/board/api/entries/#{first['id']}"))
+      expect(entry).to include('status' => 'superseded', 'state' => 'superseded')
+      expect(entry['tests']).not_to be_empty
+      expect(entry.to_s).not_to include(second['id'])
     end
 
     it 'flags an entry expired, keeps it readable and drops it from the board' do

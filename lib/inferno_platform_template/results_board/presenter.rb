@@ -41,6 +41,16 @@ module InfernoPlatformTemplate
         JSON.parse(row[:summary_json])
       end
 
+      # All a withdrawn entry still says, on every read route: that it existed and was
+      # withdrawn, and when. No names, counts, tests or digest.
+      def withdrawn(row)
+        { id: row[:public_id], status: 'withdrawn', statusChangedAt: iso(row[:status_changed_at]) }
+      end
+
+      def withdrawn?(row)
+        row[:status] == 'withdrawn'
+      end
+
       # A board row: names, scope and counts only. No rank, score or position.
       def board_row(row, base_url, now = Time.now)
         doc = summary(row)
