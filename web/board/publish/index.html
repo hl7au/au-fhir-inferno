@@ -1,0 +1,102 @@
+---
+layout: page
+title: Publish a result
+---
+
+<main class="content-container board-page" data-board-page="publish">
+  <div class="breadcrumb"><ul><li><a href="/">Home</a></li><li><a href="/board/">Results board</a></li>
+    <li>Publish a result</li></ul></div>
+  <h1>Publish a test result</h1>
+  <p>Publish a summary of a finished test session to the results board. You will see exactly what becomes public
+    before anything is posted. Only outcome counts and test titles are published: inputs, messages, requests,
+    responses, headers and your endpoint address never leave the session, and the board never shows or links to
+    the session.</p>
+  {% include board_common.html %}
+
+  <section id="board-content" hidden>
+    <p id="board-paused" class="board-status" hidden>Publishing is paused just now. Please try again later.</p>
+
+    <form id="board-load" class="board-card board-form">
+      <label for="board-session">Test session ID</label>
+      <input id="board-session" type="text" maxlength="100" autocomplete="off" spellcheck="false"
+             placeholder="Filled in when you open this page from a test session">
+      <p class="board-hint">The session ID stays on this site. It is used once, on the server, to read the session's
+        current results, and is not stored or shown.</p>
+      <div class="board-actions"><button class="btn btn-secondary" type="submit">Preview the public summary</button></div>
+      <p id="board-load-status" role="status" aria-live="polite"></p>
+    </form>
+
+    <section id="board-preview" class="board-card" hidden aria-labelledby="board-preview-title">
+      <h2 id="board-preview-title">Review what will be public</h2>
+      <p id="board-preview-tested"></p>
+      <p id="board-preview-scope"></p>
+      <div class="board-table-wrap">
+        <table class="board-table" id="board-preview-groups">
+          <thead><tr><th scope="col">Group</th><th scope="col" class="board-num">Pass</th>
+            <th scope="col" class="board-num">Fail</th><th scope="col" class="board-num">Error</th>
+            <th scope="col" class="board-num">Skip</th><th scope="col" class="board-num">Omit</th>
+            <th scope="col" class="board-num">Not run</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="board-preview-detail" class="board-hint"></p>
+    </section>
+
+    <form id="board-publish" class="board-card board-form" hidden>
+      <h2>Who is publishing</h2>
+      <label class="board-choice"><input type="radio" name="board-publisher-mode" value="new" checked>
+        <span>A new publisher: declare your organisation and product</span></label>
+      <label class="board-choice"><input type="radio" name="board-publisher-mode" value="existing">
+        <span>An existing publisher: use the reference and management token from your first publish</span></label>
+
+      <div id="board-new-publisher">
+        <label for="board-organisation">Organisation</label>
+        <input id="board-organisation" type="text" maxlength="100" autocomplete="organization">
+        <label for="board-product">Product</label>
+        <input id="board-product" type="text" maxlength="100" autocomplete="off">
+      </div>
+      <div id="board-existing-publisher" hidden>
+        <label for="board-slug">Publisher reference</label>
+        <input id="board-slug" type="text" maxlength="80" autocomplete="off" spellcheck="false">
+        <label for="board-token">Management token</label>
+        <input id="board-token" type="password" maxlength="43" autocomplete="off" spellcheck="false">
+      </div>
+      <label for="board-product-version">Product version <span class="board-muted">(optional)</span></label>
+      <input id="board-product-version" type="text" maxlength="40" autocomplete="off">
+      <p class="board-hint">Plain names only: no web addresses, and no claims about certification or compliance.
+        Publishing again for the same test suite replaces your earlier entry, which stays readable, marked superseded.</p>
+
+      <h2>Confirm</h2>
+      <label class="board-choice"><input id="board-consent-public" type="checkbox">
+        <span>I understand this summary and my organisation and product names will be public.</span></label>
+      <label class="board-choice"><input id="board-consent-certification" type="checkbox">
+        <span>I understand a board entry is not certification or endorsement by HL7 Australia, Sparked or CSIRO.</span></label>
+      <label class="board-choice"><input id="board-consent-data" type="checkbox">
+        <span>The system I tested held only synthetic or test data.</span></label>
+      <div class="board-actions"><button class="btn btn-attention" type="submit">Publish to the results board</button></div>
+      <p id="board-publish-status" role="status" aria-live="polite"></p>
+    </form>
+
+    <section id="board-done" class="board-card" hidden aria-labelledby="board-done-title">
+      <h2 id="board-done-title">Published</h2>
+      <p><a id="board-done-link" href="#">View your entry</a></p>
+      <div id="board-token-panel" hidden>
+        <h2>Save your management token now</h2>
+        <p><strong>This token is shown once and cannot be recovered.</strong> You need it, with your publisher
+          reference, to publish again under the same publisher or to withdraw an entry.</p>
+        <p>Publisher reference: <span id="board-done-slug" class="board-digest"></span></p>
+        <p class="board-token" id="board-done-token"></p>
+        <div class="board-actions"><button type="button" class="btn btn-secondary" data-copy="board-done-token">Copy token</button></div>
+      </div>
+      <h2>Badge</h2>
+      <p><img id="board-done-badge" alt="" height="20"></p>
+      <label for="board-snippet-html">HTML</label>
+      <textarea id="board-snippet-html" rows="3" readonly></textarea>
+      <div class="board-actions"><button type="button" class="btn btn-secondary" data-copy="board-snippet-html">Copy HTML</button></div>
+      <label for="board-snippet-markdown">Markdown</label>
+      <textarea id="board-snippet-markdown" rows="3" readonly></textarea>
+      <div class="board-actions"><button type="button" class="btn btn-secondary" data-copy="board-snippet-markdown">Copy Markdown</button></div>
+      <p id="board-copy-status" role="status" aria-live="polite"></p>
+    </section>
+  </section>
+</main>

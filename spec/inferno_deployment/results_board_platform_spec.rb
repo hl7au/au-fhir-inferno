@@ -1,0 +1,86 @@
+require_relative 'support/results_board_support'
+
+# The board's footprint on the rest of the platform: its tables, its footer link, its
+# seed and the words it is allowed to use.
+RSpec.describe InfernoPlatformTemplate::ResultsBoard, :results_board do
+  let(:db) { Inferno::Application['db.connection'] }
+
+  describe 'schema' do
+    it 'is idempotent and keeps to board_ tables' do
+      before = db.tables.reject { |table| table.to_s.start_with?('board_') }
+      3.times { RB::Schema.ensure! }
+      expect(db.tables.reject { |table| table.to_s.start_with?('board_') }).to match_array(before)
+      expect(db.tables).to include(:board_publishers, :board_entries)
+      expect(db.schema(:board_entries).map(&:first)).not_to include(:test_session_id, :session_id)
+    end
+  end
+
+  describe 'session link' do
+    let(:suites) do
+      %w[au_core_v200 au_ps_v100 au_core_ci_build basic].map do |id|
+        Struct.new(:id, :links).new(id, [{ label: 'Give feedback', url: '/feedback/' }])
+      end
+    end
+
+    it 'adds the publish link to AU suites only while enabled, once' do
+      RB::SessionLink.apply!(suites, enabled: true)
+      RB::SessionLink.apply!(suites, enabled: true)
+      labels = suites.to_h { |suite| [suite.id, suite.links.map { |link| link[:label] }] }
+      expect(labels['au_core_v200']).to eq(['Give feedback', 'Publish this result'])
+      expect(labels['au_ps_v100']).to eq(['Give feedback', 'Publish this result'])
+      expect(labels['au_core_ci_build']).to eq(['Give feedback'])
+      expect(labels['basic']).to eq(['Give feedback'])
+      RB::SessionLink.apply!(suites, enabled: false)
+      expect(suites.first.links.map { |link| link[:label] }).to eq(['Give feedback'])
+    end
+  end
+
+  describe 'demo seed' do
+    it 'is idempotent, labelled synthetic and covers the states the board shows' do
+      2.times { RB::DemoSeed.new(out: StringIO.new).run }
+      store = RB::Store.new
+      publishers = store.publishers.all
+      expect(publishers.size).to eq(5)
+      expect(publishers).to all(include(synthetic: true))
+      expect(publishers.map { |row| row[:organisation] }).to all(start_with('Synthetic Vendor '))
+      expect(publishers.map { |row| row[:product] }).to all(end_with('(demo)'))
+      expect(publishers.map { |row| row[:verification_level] }).to include('organisation_verified', 'endpoint_verified')
+
+      entries = store.entries.all
+      expect(entries.map { |row| row[:status] }).to include('published', 'withdrawn', 'superseded')
+      expect(entries.map { |row| row[:scope] }).to include('full_suite', 'partial')
+      expect(entries.count { |row| row[:expires_at] < Time.now }).to eq(1)
+      expect(entries.map { |row| row[:suite_id] }.uniq.size).to be >= 4
+      expect(entries.map { |row| row[:session_reference] }).to all(be_nil)
+      skips = entries.map { |row| JSON.parse(row[:summary_json])['totals']['required']['skip'] }
+      expect(skips.uniq.size).to be > 3
+
+      # Titles are the suite's own.
+      summary = JSON.parse(entries.find { |row| row[:suite_id] == 'au_core_v200' }[:summary_json])
+      test = board_tests.first
+      expect(summary['tests'].find { |row| row['id'] == test.id }['title']).to eq(test.title)
+    end
+
+    it 'sets a verification level only to a known value' do
+      RB::DemoSeed.new(out: StringIO.new).run
+      store = RB::Store.new
+      store.set_verification('demo-synthetic-vendor-alpha', 'endpoint_verified')
+      expect(store.find_publisher('demo-synthetic-vendor-alpha')[:verification_level]).to eq('endpoint_verified')
+      expect { store.set_verification('demo-synthetic-vendor-alpha', 'certified') }.to raise_error(ArgumentError)
+      expect { store.set_verification('nobody', 'self_declared') }.to raise_error(RB::Store::NotFound)
+    end
+  end
+
+  describe 'wording' do
+    it 'never uses certification language in its pages, scripts or fixed API text' do
+      # The board records that a run happened; it never claims more.
+      forbidden = /\b(?:certified|conformant|compliant|approved|accredited)\b/i
+      root = File.expand_path('../..', __dir__)
+      files = Dir[File.join(root, 'web/board/**/*.html')] + Dir[File.join(root, 'web/assets/scripts/board*.js')]
+      expect(files).not_to be_empty
+      texts = files.map { |file| File.read(file) } + [RB::NOTICE, RB::NOT_RANKED]
+      texts.each { |text| expect(text).not_to match(forbidden) }
+      expect(RB::NOTICE).to include('not certification or endorsement by HL7 Australia, Sparked or CSIRO')
+    end
+  end
+end
