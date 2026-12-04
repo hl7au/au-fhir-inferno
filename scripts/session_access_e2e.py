@@ -169,12 +169,28 @@ def main():
         "test_run results": f"/suites/api/test_runs/{run_id}/results",
     }
     read_paths.update({f"request {i}": f"/suites/api/requests/{rid}" for i, rid in enumerate(request_ids)})
+    # The results I/O route serves one input or output raw, from the session's current
+    # results only: every credential input of a current result that recorded them.
+    _, body, _ = owner.call("GET", f"/suites/api/test_sessions/{session_id}/results")
+    io_result = next((r for r in json.loads(body)
+                      if any(i.get("name") in ("smart_credentials", "header_value") for i in r.get("inputs") or [])),
+                     None)
+    io_paths = {}
+    if io_result:
+        for name in ("smart_credentials", "header_value"):
+            if any(i.get("name") == name for i in io_result.get("inputs") or []):
+                io_paths[f"io {name}"] = (f"/suites/api/test_sessions/{session_id}/results/"
+                                          f"{io_result['id']}/io/inputs/{name}")
+    check("run recorded credential inputs on a result (for the I/O route)", io_paths, ", ".join(io_paths))
+    read_paths.update(io_paths)
     leaks = []
     for label, path in read_paths.items():
         status, body, _ = viewer.call("GET", path)
         if status != 200 or not no_secret(body):
             leaks.append(f"{label}:{status}")
-    check(f"viewer: all {len(read_paths)} read routes answer 200 with no credential", not leaks, ", ".join(leaks))
+    n_requests = sum(1 for label in read_paths if label.startswith("request "))
+    check(f"viewer: {len(read_paths) - n_requests} read routes and {n_requests} recorded requests "
+          "answer 200 with no credential", not leaks, ", ".join(leaks))
 
     _, body, _ = viewer.call("GET", f"/suites/api/test_sessions/{session_id}/results")
     viewer_results = json.loads(body)

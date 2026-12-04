@@ -29,7 +29,16 @@ module InfernoPlatformTemplate
 
     # Query and form parameter names are matched exactly, not by SECRET_NAME_PATTERN, which
     # would also catch FHIR search parameters (author, authoredon, _page_token).
-    SECRET_PARAMS = (SECRET_FIELDS + %w[token api_key apikey key secret code auth_token session_token]).freeze
+    SECRET_PARAMS = (SECRET_FIELDS + %w[token api_key apikey key secret auth_token session_token]).freeze
+    # An OAuth authorization code travels only in a redirect (a Location header or a URL
+    # fragment). Elsewhere `code` is a FHIR search parameter (Observation?code=...) that a
+    # tester needs to read, so it is redacted only there.
+    REDIRECT_PARAMS = (SECRET_PARAMS + %w[code]).freeze
+
+    # Every scrub string is matched against every string in the payload. Session secrets
+    # come first; values learnt from a payload stop here, so a payload with thousands of
+    # parameters cannot make a read slow.
+    MAX_SECRETS = 300
 
     # Fields that identify things rather than carry values. The scrub leaves them alone, so
     # a secret that happens to equal an id cannot blank the structure the client reads.
@@ -127,8 +136,8 @@ module InfernoPlatformTemplate
 
     # A query or form parameter: the secret fields, or any name that looks secret
     # (token=, apikey=, api_key=, session=).
-    def secret_param?(key)
-      SECRET_PARAMS.include?(key.to_s.downcase)
+    def secret_param?(key, names = SECRET_PARAMS)
+      names.include?(key.to_s.downcase)
     end
 
     # Replaces every known secret string inside strings of `payload`.
@@ -213,6 +222,7 @@ module InfernoPlatformTemplate
 
     def add_secret(value)
       return unless value.is_a?(String)
+      return if @secrets.size >= MAX_SECRETS
 
       candidates = [value]
       # A "Bearer <token>" header value: the token alone also appears elsewhere.
@@ -254,7 +264,7 @@ module InfernoPlatformTemplate
     def redact_entry(entry)
       entry.to_h do |key, value|
         if key.to_s == 'value' && entry['name'].to_s.casecmp('location').zero? && value.is_a?(String)
-          [key, redact_url(value)]
+          [key, redact_url(value, redirect: true)]
         elsif key.to_s == 'value'
           [key, redact_entry_value(entry['name'], entry['type'], value)]
         else
@@ -307,21 +317,23 @@ module InfernoPlatformTemplate
       body.match?(/\A[\w.%\[\]+-]+=/)
     end
 
-    def redact_form(body)
+    def redact_form(body, names = SECRET_PARAMS)
       body.split('&').map do |pair|
         key, = pair.split('=', 2)
-        secret_param?(Rack::Utils.unescape(key.to_s)) ? "#{key}=#{MARKER}" : pair
+        secret_param?(Rack::Utils.unescape(key.to_s), names) ? "#{key}=#{MARKER}" : pair
       end.join('&')
     end
 
-    def redact_url(url)
+    # redirect: the URL is a redirect target (a Location header), where `code` is an OAuth
+    # authorization code rather than a FHIR search parameter.
+    def redact_url(url, redirect: false)
       # Credentials in the authority: https://user:pass@host/...
       url = url.sub(%r{\A([a-z][a-z0-9+.-]*://)[^/@?#]+@}i, "\\1#{MARKER}@")
       url, fragment = url.split('#', 2)
       base, query = url.split('?', 2)
-      url = query.nil? ? base : "#{base}?#{redact_form(query)}"
-      # Implicit-flow tokens arrive in the fragment (#access_token=...).
-      fragment.nil? ? url : "#{url}##{redact_form(fragment)}"
+      url = query.nil? ? base : "#{base}?#{redact_form(query, redirect ? REDIRECT_PARAMS : SECRET_PARAMS)}"
+      # Implicit-flow tokens arrive in the fragment (#access_token=..., #code=...).
+      fragment.nil? ? url : "#{url}##{redact_form(fragment, REDIRECT_PARAMS)}"
     end
 
     def name_value_entry?(node)

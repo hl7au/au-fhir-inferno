@@ -336,6 +336,12 @@ module InfernoPlatformTemplate
       # The web client decides read-only mode from "/view" in the URL fragment, which the
       # server never sees. A viewer's page gets it added before the client starts, so the
       # viewer sees the read-only UI rather than run buttons the server will refuse.
+      # Without this, a tester who opens their own session in another browser (a second
+      # laptop, a private window, cleared cookies) sees Read Only with no reason given.
+      VIEW_ONLY_MESSAGE = 'Read only: this browser did not create this test session, so it can see ' \
+                          'results but cannot change inputs or run tests. Ownership stays with the ' \
+                          'browser that created the session. To run tests here, start a new session.'
+
       VIEW_ONLY_SCRIPT = <<~HTML.gsub(/\n\s*/, '').freeze
         <script>(function(){
           var parts = location.hash.replace(/^#/, '').split('/').filter(Boolean);
@@ -343,6 +349,15 @@ module InfernoPlatformTemplate
           var suite = location.pathname.split('/').filter(Boolean).slice(-2)[0];
           if (parts.length === 0) parts.push(suite);
           history.replaceState(null, '', location.pathname + location.search + '#' + parts.join('/') + '/view');
+          document.addEventListener('DOMContentLoaded', function(){
+            var b = document.createElement('div');
+            b.id = 'inferno-view-only-banner';
+            b.setAttribute('role', 'status');
+            b.style.cssText = 'position:sticky;top:0;z-index:2000;padding:8px 16px;background:#fff4e5;' +
+              'color:#663c00;border-bottom:1px solid #ffb74d;font:14px/1.4 Roboto,Arial,sans-serif;text-align:center';
+            b.textContent = #{VIEW_ONLY_MESSAGE.to_json};
+            document.body.insertBefore(b, document.body.firstChild);
+          });
         })();</script>
       HTML
     end

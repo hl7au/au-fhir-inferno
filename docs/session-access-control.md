@@ -159,9 +159,12 @@ web client still parses OAuth/auth inputs.
    the session's own `header_name`/`bundle_url_header_name` inputs.
 4. **Bodies and URLs** on recorded requests: the fields in 1 (any case) in JSON bodies
    and arrays; in form-encoded bodies, URL query strings, URL fragments and `Location`
-   headers, the fields in 1 plus `token`, `api_key`, `apikey`, `key`, `secret`, `code`,
+   headers, the fields in 1 plus `token`, `api_key`, `apikey`, `key`, `secret`,
    `auth_token` and `session_token` (an exact list, so FHIR search parameters such as
-   `author` stay readable); and `user:password@` in URLs.
+   `author` stay readable); `code` only in `Location` headers and URL fragments, where an
+   OAuth authorization code travels (elsewhere it is the FHIR `code` search parameter a
+   tester needs to read); and `user:password@` in URLs. Values learnt from a payload are
+   capped (300 scrub strings, the session's own secrets first) so a large read stays fast.
 5. **Value scrub**: every secret string collected from 1 and 2 (the session's stored
    values and the values in the payload itself, 8 characters or longer) is replaced
    wherever else it appears in the response, as stored, URL-encoded and JSON-escaped,
@@ -202,7 +205,10 @@ Loki already holds up to 31 days of such lines.
 The client still decides read-only mode from `/view` in the URL fragment. For a viewer the
 client page response carries a small inline script that adds `/view` to the fragment
 before the app starts, so a viewer sees the read-only UI instead of buttons that fail with
-403. The owner's page is unchanged. The upstream version replaces this with an `access`
+403. The same script adds a one-line banner saying why the page is read-only (this
+browser did not create the session) and what to do (start a new session), because a
+tester who opens their own session in a second browser would otherwise see Read Only
+with no reason given. The owner's page is unchanged. The upstream version replaces this with an `access`
 field on the session API that the client reads.
 
 ## Sessions created before the change ("legacy")
@@ -214,9 +220,11 @@ ID: the owner never received a key. Every policy is a trade-off between those tw
   is locked out mid-event: they can still edit and run. The cost to them is that their
   credential inputs show `[REDACTED]` and must be re-entered for each run. A link holder
   can no longer read or use the secrets, but can still change inputs and start runs in
-  that session (tampering with its results) until it ages out of retention (nine weeks
-  without a run). `LEGACY_SESSION_WRITES=closed` turns legacy sessions read-only for
-  everyone, for use once the connectathon is over.
+  that session (tampering with its results). Retention (`DeleteOldSessions`, nine weeks
+  without a run) deletes a session's inputs, runs, results and requests but keeps the
+  session row, so a legacy session stays writable, empty, until
+  `LEGACY_SESSION_WRITES=closed` turns legacy sessions read-only for everyone. That is
+  planned for the week after the connectathon.
 - Lock legacy sessions read-only now: closes tampering, but locks out the owner of every
   session created before the deploy, including live connectathon sessions. Rejected by
   the brief.

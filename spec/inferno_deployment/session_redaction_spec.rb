@@ -95,6 +95,21 @@ RSpec.describe InfernoPlatformTemplate::SessionRedaction do
       expect(out['response_headers'].first['value']).to eq("https://app.example/cb?code=#{marker}&state=s")
     end
 
+    it 'leaves FHIR code searches readable, in URLs and in messages that echo them' do
+      url = 'https://fhir.example.org/Observation?code=http://loinc.org|8867-4&patient=p1'
+      out = redactor.redact([{ 'url' => url, 'messages' => [{ 'message' => "No match for code=#{url}" }] }]).first
+      expect(out['url']).to eq(url)
+      expect(out['messages'].first['message']).to include('8867-4')
+    end
+
+    it 'caps the values learnt from one payload, so a large read stays fast' do
+      requests = Array.new(5000) { |i| { 'request_body' => "token=learnt-token-value-#{i}" } }
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      redactor.redact([{ 'requests' => requests, 'message' => 'x' * 200_000 }])
+      expect(redactor.secrets.size).to be <= described_class::MAX_SECRETS
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 5
+    end
+
     it 'leaves FHIR search parameters that merely contain auth or token alone' do
       url = 'https://fhir.example.org/Observation?author=Practitioner/1&authoredon=2024&_page_token=abc'
       expect(redactor.redact([{ 'url' => url }]).first['url']).to eq(url)

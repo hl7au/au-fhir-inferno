@@ -68,6 +68,9 @@ await vp.waitForTimeout(6000);
 await vp.screenshot({ path: 'ui-viewer.png' });
 check('viewer: page switched to read-only (/view)', vp.url().endsWith('/view'), vp.url());
 check('viewer: no run controls', (await vp.locator(runControls).count()) === 0);
+const banner = await vp.locator('#inferno-view-only-banner').innerText().catch(() => '');
+check('viewer: banner says why the page is read-only', banner.includes('did not create this test session'));
+check('owner: no read-only banner', (await op.locator('#inferno-view-only-banner').count()) === 0);
 const viewerRun = await startRun(vp, sessionId);
 check('viewer: run started from the page is refused', viewerRun.status === 403, `HTTP ${viewerRun.status}`);
 

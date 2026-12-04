@@ -1,4 +1,4 @@
-PASS  owner: form POST creates a session and sets the owner cookie  (session 1QUUbjo8viw, cookie inferno_session_keys)
+PASS  owner: form POST creates a session and sets the owner cookie  (session eCHVvFdCCGV, cookie inferno_session_keys)
 PASS  owner cookie is HttpOnly, SameSite=Lax, Path=/
 PASS  owner: starts a run with credentials entered  (HTTP 200)
 PASS  owner: run completes
@@ -6,7 +6,8 @@ PASS  owner: edits an input and starts a second run  (HTTP 200)
 PASS  owner: sees the edited input and their own credentials
 PASS  run recorded outgoing requests  (5 requests)
 PASS  owner: recorded request shows the auth headers it sent
-PASS  viewer: all 12 read routes answer 200 with no credential
+PASS  run recorded credential inputs on a result (for the I/O route)  (io smart_credentials, io header_value)
+PASS  viewer: 9 read routes and 5 recorded requests answer 200 with no credential
 PASS  viewer: results keep id, test_id, result and created_at
 PASS  viewer: Authorization and the custom auth header are redacted  ({"user-agent": "Ruby FHIR Client", "accept": "application/fhir+json", "x-vendor-key": "[REDACTED]"})
 PASS  viewer: cannot start a run (403)  (HTTP 403)
@@ -24,5 +25,5 @@ PASS  legacy: session data is redacted for everyone
 PASS  legacy: a run that does not resupply credentials clears the stored ones  (header_name,url)
 PASS  logs: no credential in the web or worker logs
 
-owner session 1QUUbjo8viw
-25/25 checks passed
+owner session eCHVvFdCCGV
+26/26 checks passed

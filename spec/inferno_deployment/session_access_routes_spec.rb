@@ -533,8 +533,15 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
       expect(page(session.id, owner_env).headers['Cache-Control']).to eq('no-store')
     end
 
+    it "tells a viewer why the page is read-only and what to do" do
+      body = page(session.id).body
+      expect(body).to include('inferno-view-only-banner')
+      expect(body).to include('this browser did not create this test session')
+    end
+
     it "leaves the owner's page unchanged" do
       expect(page(session.id, owner_env).body).not_to include("'/view'")
+      expect(page(session.id, owner_env).body).not_to include('inferno-view-only-banner')
     end
 
     it "leaves a legacy session's page unchanged (its writes are still open)" do
