@@ -103,7 +103,7 @@ round trip to Postgres from the worker measures 0.25 ms.
   | sum_over_time(duration) by (span.inferno.group_id)
 ```
 
-The second is a TraceQL metrics query, so it is limited to the last 20 minutes on this Tempo.
+The second is a TraceQL metrics query, so it is limited to the last 3 hours on this Tempo.
 See [Why the span name is a constant](#why-the-span-name-is-a-constant) for that limit and
 for why `quantile_over_time` is the wrong aggregate here.
 
@@ -133,8 +133,10 @@ into table columns, and TraceQL metrics aggregate by them:
 ```
 
 TraceQL metrics (the `| rate()`, `| max_over_time()` and `| quantile_over_time()` forms) are
-served from Tempo's live-store and only cover roughly the **last 20 minutes**; outside that
-window they error rather than return empty. Plain search covers full retention.
+limited to a **3 hour** range on this Tempo (`query_frontend.metrics.max_duration`, the chart
+default; the last 15 minutes come from the live-store, older data from the backend). A longer
+range errors rather than returns empty. Plain search covers full retention (`max_duration`
+168h for search).
 
 **Avoid `quantile_over_time` on these spans.** It is computed from exponentially spaced
 buckets and returns the bucket bound rather than an interpolated value, so it reads high and
