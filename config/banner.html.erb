@@ -45,6 +45,20 @@
   };
   ['click', 'contextmenu', 'focusin'].forEach((type) =>
     document.addEventListener(type, attachFeedbackSession, true));
+<% if ENV['RESULTS_BOARD_ENABLED'] == 'true' %>
+  // Results board: the platform adds a "Publish this result" footer link to AU suites
+  // while the board is enabled. As with feedback, the session ID is added only when the
+  // link is used, and only on this origin; the board never stores or shows it.
+  const attachBoardSession = (event) => {
+    const link = event.target.closest?.('a[href^="/board/publish/"]');
+    if (!link || link.getAttribute('href') !== '/board/publish/') return;
+    const match = location.pathname.match(/^\/suites\/(?:test_sessions\/|[^/]+\/)([A-Za-z0-9_-]+)\/?$/);
+    if (!match) return;
+    link.href = '/board/publish/?session=' + encodeURIComponent(match[1]);
+  };
+  ['click', 'contextmenu', 'focusin'].forEach((type) =>
+    document.addEventListener(type, attachBoardSession, true));
+<% end %>
 
   /* Get local storage sessions */
   const getSessions = () => {

@@ -1,0 +1,185 @@
+# The only code that reads or writes the board_ tables. Rows go out as plain hashes;
+# Presenter decides which of their fields are public.
+require 'digest'
+require 'json'
+require 'openssl'
+require 'rack/utils'
+require 'securerandom'
+require 'time'
+require_relative 'schema'
+
+module InfernoPlatformTemplate
+  module ResultsBoard
+    class Store
+      class Forbidden < StandardError; end
+      class NotFound < StandardError; end
+
+      STATUSES = %w[published superseded withdrawn].freeze
+
+      def self.token_digest(token)
+        Digest::SHA256.hexdigest(token.to_s)
+      end
+
+      # A 256-bit management token, base64url without padding (43 characters).
+      def self.new_token
+        SecureRandom.urlsafe_base64(32)
+      end
+
+      def initialize(db = nil, clock: -> { Time.now.utc })
+        @db = db
+        @clock = clock
+      end
+
+      def db
+        @db ||= Inferno::Application['db.connection']
+      end
+
+      def publishers
+        db[Schema::PUBLISHERS]
+      end
+
+      def entries
+        db[Schema::ENTRIES]
+      end
+
+      # Creates a publisher. Returns [publisher_row, token]; the token is shown once.
+      def create_publisher(organisation:, product:, product_version: nil, verification_level: 'self_declared',
+                           synthetic: false, slug: nil, token: self.class.new_token)
+        now = @clock.call
+        id = publishers.insert(
+          slug: slug || unique_slug(organisation, product),
+          organisation: organisation, product: product, product_version: product_version,
+          verification_level: verification_level, token_digest: self.class.token_digest(token),
+          synthetic: synthetic, created_at: now, updated_at: now
+        )
+        [publishers.where(id: id).first, token]
+      end
+
+      def find_publisher(slug)
+        publishers.where(slug: slug.to_s).first
+      end
+
+      # The publisher, if the token matches. Constant-time comparison of the digests.
+      def authenticate_publisher(slug, token)
+        publisher = find_publisher(slug)
+        unless publisher && Rack::Utils.secure_compare(publisher[:token_digest], self.class.token_digest(token))
+          raise Forbidden, 'The publisher reference or management token is not right.'
+        end
+
+        publisher
+      end
+
+      def update_publisher(publisher_id, **fields)
+        publishers.where(id: publisher_id).update(fields.merge(updated_at: @clock.call))
+      end
+
+      def set_verification(slug, level)
+        raise ArgumentError, "Unknown verification level #{level}" unless Declaration::VERIFICATION_LEVELS.include?(level)
+
+        count = publishers.where(slug: slug.to_s).update(verification_level: level, updated_at: @clock.call)
+        raise NotFound, "No publisher #{slug}" if count.zero?
+      end
+
+      # Stores a summary as the publisher's live entry for its suite. An earlier live entry
+      # for the same suite becomes superseded, in the same transaction, before the insert,
+      # so the partial unique index (one live entry per publisher per suite) always holds.
+      def publish(publisher_id:, summary:, session_reference: nil, published_at: @clock.call, status: 'published')
+        run_finished_at = Time.iso8601(summary.fetch('runFinishedAt'))
+        public_id = SecureRandom.alphanumeric(22)
+        db.transaction do
+          if status == 'published'
+            entries.where(publisher_id: publisher_id, suite_id: summary.dig('suite', 'id'), status: 'published')
+                   .update(status: 'superseded', status_changed_at: published_at)
+          end
+          entries.insert(
+            public_id: public_id, publisher_id: publisher_id,
+            suite_id: summary.dig('suite', 'id'), suite_title: summary.dig('suite', 'title'),
+            suite_version: summary.dig('suite', 'version'),
+            ig_short_name: summary.dig('ig', 'shortName'), ig_package: summary.dig('ig', 'package'),
+            ig_version: summary.dig('ig', 'version'),
+            kit_name: summary.dig('kit', 'name'), kit_version: summary.dig('kit', 'version'),
+            inferno_core_version: summary['infernoCoreVersion'],
+            validator: summary['validator'], terminology_server: summary['terminologyServer'],
+            run_finished_at: run_finished_at, published_at: published_at,
+            expires_at: expiry_for(run_finished_at),
+            status: status, status_changed_at: status == 'published' ? nil : published_at,
+            scope: summary.fetch('scope'),
+            summary_json: SummaryBuilder.canonical_json(summary),
+            evidence_digest: SummaryBuilder.digest(summary),
+            session_reference: session_reference
+          )
+        end
+        find_entry(public_id)
+      end
+
+      # Withdraws a live (or superseded) entry, given its publisher's management token.
+      def withdraw(public_id, token)
+        entry = find_entry(public_id)
+        raise NotFound, 'No such entry.' if entry.nil?
+
+        unless Rack::Utils.secure_compare(entry[:publisher][:token_digest], self.class.token_digest(token))
+          raise Forbidden, 'The management token is not right for this entry.'
+        end
+
+        withdraw!(public_id)
+      end
+
+      # Moderator path (rake board:withdraw): no token.
+      def withdraw!(public_id)
+        entries.where(public_id: public_id.to_s).exclude(status: 'withdrawn')
+               .update(status: 'withdrawn', status_changed_at: @clock.call)
+        find_entry(public_id)
+      end
+
+      # The entry with its publisher row under :publisher, or nil.
+      def find_entry(public_id)
+        row = entries.where(public_id: public_id.to_s).first
+        row && attach_publisher(row)
+      end
+
+      # Live (published, unexpired) entries for a suite, alphabetical by organisation then
+      # product. Sorted here rather than in SQL so sqlite and Postgres collate alike.
+      def live_entries(suite_id: nil, now: @clock.call)
+        scope = entries.where(status: 'published').where(Sequel[:expires_at] > now)
+        scope = scope.where(suite_id: suite_id.to_s) if suite_id
+        rows = scope.all
+        publisher_rows = publishers.where(id: rows.map { |row| row[:publisher_id] }.uniq).to_h { |row| [row[:id], row] }
+        rows.each { |row| row[:publisher] = publisher_rows.fetch(row[:publisher_id]) }
+            .sort_by { |row| [row[:publisher][:organisation].downcase, row[:publisher][:product].downcase, row[:public_id]] }
+      end
+
+      # One row per suite with at least one live entry.
+      def boards(now: @clock.call)
+        live_entries(now: now).group_by { |row| row[:suite_id] }.map do |suite_id, rows|
+          latest = rows.max_by { |row| row[:published_at] }
+          {
+            suite_id: suite_id, suite_title: latest[:suite_title], ig_short_name: latest[:ig_short_name],
+            ig_package: latest[:ig_package], ig_version: latest[:ig_version], entry_count: rows.size,
+            full_suite_count: rows.count { |row| row[:scope] == 'full_suite' }
+          }
+        end.sort_by { |board| [board[:ig_short_name].to_s, board[:suite_id]] }
+      end
+
+      def expiry_for(run_finished_at)
+        months = ResultsBoard.expiry_months
+        date = run_finished_at.utc.to_date >> months
+        Time.utc(date.year, date.month, date.day, run_finished_at.utc.hour, run_finished_at.utc.min, run_finished_at.utc.sec)
+      end
+
+      private
+
+      def attach_publisher(row)
+        row.merge(publisher: publishers.where(id: row[:publisher_id]).first)
+      end
+
+      def unique_slug(organisation, product)
+        base = "#{organisation} #{product}".downcase.gsub(/[^a-z0-9]+/, '-').gsub(/\A-+|-+\z/, '')[0, 60]
+        base = 'publisher' if base.empty?
+        loop do
+          slug = "#{base.sub(/-+\z/, '')}-#{SecureRandom.hex(3)}"
+          return slug if publishers.where(slug: slug).empty?
+        end
+      end
+    end
+  end
+end

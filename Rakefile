@@ -48,6 +48,48 @@ namespace :db do
         db.disconnect
       end
     end
+
+    # The results board's tables, only where the board is enabled. Idempotent, and also
+    # run at web boot (config.ru), so an environment that never runs this task still gets
+    # them. See lib/inferno_platform_template/results_board/schema.rb.
+    if ENV['RESULTS_BOARD_ENABLED'] == 'true'
+      require_relative 'lib/inferno_platform_template/results_board/schema'
+      InfernoPlatformTemplate::ResultsBoard::Schema.ensure!(Inferno::Application['db.connection'])
+    end
+  end
+end
+
+# Results board operator tasks. Each boots Inferno (the suites are needed for real test
+# metadata) and creates the board tables if they are missing, whether or not
+# RESULTS_BOARD_ENABLED is set, so a database can be prepared before the flag is turned on.
+def boot_results_board
+  require 'inferno'
+  Inferno::Application.finalize!
+  require_relative 'lib/inferno_platform_template/results_board'
+  InfernoPlatformTemplate::ResultsBoard::Schema.ensure!
+end
+
+namespace :board do
+  desc 'Seed synthetic demo publishers and entries (idempotent)'
+  task :seed_demo do
+    boot_results_board
+    require_relative 'lib/inferno_platform_template/results_board/demo_seed'
+    InfernoPlatformTemplate::ResultsBoard::DemoSeed.new.run
+  end
+
+  desc 'Set a publisher verification level: self_declared, endpoint_verified or organisation_verified'
+  task :set_verification, [:slug, :level] do |_task, args|
+    boot_results_board
+    InfernoPlatformTemplate::ResultsBoard::Store.new.set_verification(args[:slug], args[:level])
+    puts "#{args[:slug]}: #{args[:level]}"
+  end
+
+  desc 'Withdraw an entry as a moderator (no management token needed)'
+  task :withdraw, [:entry_id] do |_task, args|
+    boot_results_board
+    row = InfernoPlatformTemplate::ResultsBoard::Store.new.withdraw!(args[:entry_id])
+    abort "No entry #{args[:entry_id]}" if row.nil?
+    puts "#{row[:public_id]}: #{row[:status]}"
   end
 end
 
