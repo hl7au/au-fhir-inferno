@@ -52,6 +52,7 @@ module InfernoPlatformTemplate
           # Later steps: each checks whether it has run, and runs in its own transaction.
           db.transaction { add_publisher_name_keys(db) }
           db.transaction { empty_replaced_documents(db) }
+          db.transaction { one_report_per_team(db) }
         rescue Sequel::DatabaseError
           # Another pod won the create race between the existence check and the create.
           # A second pass sees the tables and does nothing.
@@ -159,6 +160,16 @@ module InfernoPlatformTemplate
       # Idempotent: rows written before this step get their superseded content removed.
       def empty_replaced_documents(db)
         db[DOCUMENTS].exclude(status: 'shared').exclude(content_json: '').update(content_json: '', size_bytes: 0)
+      end
+
+      # One report per reporting team per document: older duplicates (from before this
+      # rule) are deleted, keeping each team's latest, then a unique index holds the rule.
+      def one_report_per_team(db)
+        return if db.indexes(REPORTS).key?(:board_reports_one_per_team)
+
+        latest = db[REPORTS].group(:document_id, :team_id).select { max(:id) }
+        db[REPORTS].exclude(id: latest).delete
+        db.alter_table(REPORTS) { add_index %i[document_id team_id], unique: true, name: :board_reports_one_per_team }
       end
 
       # One row per event id seen: the practice reset marker. last_reset_epoch is Unix

@@ -22,6 +22,13 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventConfig, :results_boar
     expect(event.practice_ends).to be <= event.starts_at
   end
 
+  it 'reads the screenshot storage cap, 200 MB unless the file sets a whole number of MB' do
+    expect(described_class.parse(valid, 'x-event.yml').screenshot_storage_bytes).to eq(200 * 1024 * 1024)
+    expect(described_class.parse(valid.merge('screenshot_storage_mb' => 50), 'x-event.yml').screenshot_storage_mb).to eq(50)
+    invalid(valid.merge('screenshot_storage_mb' => 0))
+    invalid(valid.merge('screenshot_storage_mb' => '200'))
+  end
+
   it 'fails loudly naming an unknown or missing key, top level or nested' do
     expect { described_class.parse(valid.merge('starts' => 'x'), 'x-event.yml') }
       .to raise_error(described_class::Invalid, 'x-event.yml: unknown key starts')

@@ -199,6 +199,10 @@ module InfernoPlatformTemplate
         return json(403, error: 'Open the publish page on this Inferno site to publish a result.') unless same_origin?(request)
         return json(415, error: 'Expected JSON') unless request.media_type == 'application/json'
 
+        length = request.content_length.to_s
+        return json(411, error: 'Send the request with a Content-Length header.') unless length.match?(/\A\d{1,12}\z/)
+        return json(413, error: 'The request is too long.') if length.to_i > MAX_BODY_BYTES
+
         raw = String.new(request.body&.read(MAX_BODY_BYTES + 1).to_s, encoding: Encoding::UTF_8)
         return json(413, error: 'The request is too long.') if raw.bytesize > MAX_BODY_BYTES
         return json(422, error: 'The request could not be read.') unless raw.valid_encoding?

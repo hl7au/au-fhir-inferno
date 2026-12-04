@@ -20,7 +20,8 @@
 #
 # Writes keep stage 1's posture: same-origin Origin, JSON, a body cap, Redis limits and the
 # board:disabled kill switch, failing closed, never logging a body, token or session ID.
-# The one exception is the submission route (see submission_origin_ok?).
+# The one exception is the submission route (see submission_origin_ok?). Every write runs
+# the cheap checks first and reads its body last (see write).
 require 'json'
 require 'rack/utils'
 require 'redis-client'
@@ -49,6 +50,7 @@ module InfernoPlatformTemplate
       ARCHIVED = 'This event is archived and read-only.'.freeze
       NOT_OWNER = 'Only the owner of this test session can submit it.'.freeze
       NO_TOKEN = 'Send your team token as Authorization: Bearer <token>.'.freeze
+      PAUSED = 'Event submissions are paused just now. Please try again later.'.freeze
 
       def initialize(store:, limiter:, clock:, events: nil, evidence: nil)
         @store = store
@@ -92,21 +94,30 @@ module InfernoPlatformTemplate
       def event_route(request, event, sub, get)
         case sub
         when '', '/' then get ? json(200, Presenter.event(event, request.base_url, now)) : method_not_allowed
-        when '/teams' then request.post? ? write(request) { |data| register(request, event, data) } : method_not_allowed
+        when '/teams'
+          return method_not_allowed unless request.post?
+
+          write(request, event, kind: :register, team: false, open: :registration) { |data, _| register(request, event, data) }
         when '/team'
           return own_team(request, event) if get
-          return write(request) { |data| set_listing(request, event, data) } if request.post?
+          return write(request, event, kind: :team) { |data, team| set_listing(team, data) } if request.post?
 
           method_not_allowed
         when '/submissions'
           return method_not_allowed unless request.post?
 
-          write(request, bearer_without_origin: true) { |data| submit(request, event, data) }
+          write(request, event, kind: :submit, open: :attempts, bearer_without_origin: true) do |data, team|
+            submit(request, event, data, team)
+          end
         when '/leaderboard' then get ? leaderboard(request, event) : method_not_allowed
         when '/exchange' then get ? exchange(request, event) : method_not_allowed
         when '/reports'
           return reports(request, event) if get
-          return write(request, max: MAX_REPORT_BYTES) { |data| create_report(request, event, data) } if request.post?
+          if request.post?
+            return write(request, event, kind: :report, max: MAX_REPORT_BYTES, open: :attempts) do |data, team|
+              create_report(request, event, data, team)
+            end
+          end
 
           method_not_allowed
         when %r{\A/reports/([^/]+)\z}
@@ -241,11 +252,6 @@ module InfernoPlatformTemplate
         raise Declaration::Invalid, 'Enter your organisation name.' if organisation.length < 2
         raise Declaration::Invalid, 'Enter your product name.' if product.empty?
 
-        limited = limit(@limiter.admit_event(:register, request.ip))
-        return limited if limited
-        return json(409, error: ARCHIVED) if event.archived
-        return json(409, error: 'Registration for this event has closed.') unless event.open_for_registration?(now)
-
         if event.code_required
           expected = event.registration_code
           return json(403, error: 'Registration is not open: no registration code is configured.') if expected.nil?
@@ -263,41 +269,20 @@ module InfernoPlatformTemplate
                   eventUrl: Presenter.event_url(request.base_url, event.id), game: EVENT_GAME, notice: NOTICE)
       end
 
-      def set_listing(request, event, data)
+      def set_listing(team, data)
         listed = data['listed']
         raise Declaration::Invalid, 'Send listed: true or false.' unless [true, false].include?(listed)
 
-        token = bearer(request)
-        return json(401, error: NO_TOKEN) if token.nil?
-
-        limited = limit(@limiter.admit_event(:team, request.ip))
-        return limited if limited
-        return json(409, error: ARCHIVED) if event.archived
-
-        team = @store.authenticate_team(event.id, token)
         json(200, team: Presenter.team_private(@store.set_team_listed(team[:id], listed)))
       end
 
-      def submit(request, event, data)
+      def submit(request, event, data, team)
         session_id = Declaration.session_id(data['sessionId'])
         share = data.fetch('shareDocument', false)
         raise Declaration::Invalid, 'shareDocument must be true or false.' unless [true, false].include?(share)
         if share && data['syntheticDataOnly'] != true
           raise Declaration::Invalid, 'To share your document, confirm that it contains synthetic data only.'
         end
-
-        token = bearer(request)
-        return json(401, error: NO_TOKEN) if token.nil?
-
-        limited = limit(@limiter.admit_event(:submit, request.ip))
-        return limited if limited
-        return json(409, error: ARCHIVED) if event.archived
-        unless event.open_for_attempts?(now)
-          return json(409, error: "Submissions are closed: the event is #{event.state(now)}. Practice runs until " \
-                                  'practice ends; the event accepts submissions between its start and end.')
-        end
-
-        team = @store.authenticate_team(event.id, token)
         return json(403, error: NOT_OWNER) unless SessionOwnership.owner?(request, session_id)
 
         evidence = @evidence.from_session(session_id, event)
@@ -349,7 +334,7 @@ module InfernoPlatformTemplate
           board: practice ? 'practice' : 'event' }
       end
 
-      def create_report(request, event, data)
+      def create_report(request, event, data, team)
         document_id = data['documentId']
         raise Declaration::Invalid, 'Choose the shared document you loaded.' unless document_id.is_a?(String) && document_id.match?(PUBLIC_ID)
 
@@ -360,25 +345,18 @@ module InfernoPlatformTemplate
         raise Declaration::Invalid, REPORT_CONSENT unless data.dig('consent', 'publicReport') == true
 
         note = Declaration.note(data['note'], MAX_NOTE)
-        image, type = data['screenshot'].nil? || data['screenshot'] == '' ? [nil, nil] : Screenshot.decode!(data['screenshot'])
-
-        token = bearer(request)
-        return json(401, error: NO_TOKEN) if token.nil?
-
-        limited = limit(@limiter.admit_event(:report, request.ip))
-        return limited if limited
-        return json(409, error: ARCHIVED) if event.archived
-        return json(409, error: "Reports are closed: the event is #{event.state(now)}.") unless event.open_for_attempts?(now)
-
-        team = @store.authenticate_team(event.id, token)
         document = document_in(event, document_id)
         return json(404, error: 'No such shared document in this event.') if document.nil? || document[:status] != 'shared'
         return json(422, error: 'Report on another team\'s document, not your own.') if document[:team_id] == team[:id]
 
+        image, type = data['screenshot'].nil? || data['screenshot'] == '' ? [nil, nil] : Screenshot.decode!(data['screenshot'])
         row = @store.create_report(event_id: event.id, document_id: document[:id], team_id: team[:id],
                                    practice: event.practice_time?(now), outcome: outcome, note: note,
-                                   screenshot: image, screenshot_type: type)
+                                   screenshot: image, screenshot_type: type,
+                                   storage_limit: event.screenshot_storage_bytes)
         json(201, report: Presenter.report(row, request.base_url))
+      rescue Store::StorageFull => e
+        json(507, error: e.message)
       end
 
       def delete_report(request, event, id)
@@ -387,12 +365,12 @@ module InfernoPlatformTemplate
 
         token = bearer(request)
         return json(401, error: NO_TOKEN) if token.nil?
-
-        limited = limit(@limiter.admit_withdraw(request.ip))
-        return limited if limited
         return json(409, error: ARCHIVED) if event.archived
 
         team = @store.authenticate_team(event.id, token)
+        limited = limit(@limiter.admit_withdraw(request.ip))
+        return limited if limited
+
         @store.delete_report(id, team[:id])
         json(200, id: id, deleted: true)
       rescue Store::NotFound => e
@@ -411,12 +389,12 @@ module InfernoPlatformTemplate
 
         token = bearer(request)
         return json(401, error: NO_TOKEN) if token.nil?
-
-        limited = limit(@limiter.admit_withdraw(request.ip))
-        return limited if limited
         return json(409, error: ARCHIVED) if event.archived
 
         team = @store.authenticate_team(event.id, token)
+        limited = limit(@limiter.admit_withdraw(request.ip))
+        return limited if limited
+
         row = @store.unshare_document(id, team[:id])
         json(200, id: row[:public_id], status: row[:status])
       rescue Store::NotFound => e
@@ -469,11 +447,38 @@ module InfernoPlatformTemplate
         !origin.nil? && origin == request.base_url
       end
 
-      def write(request, max: MAX_BODY_BYTES, bearer_without_origin: false)
+      # Every event write, cheapest check first, so a request that will be refused costs
+      # nothing to refuse: origin, content type, Content-Length against the cap (before a
+      # byte is read), the event's own state, the kill switch, then the team token (looked
+      # up by digest), then the limiter, and only then is the body read, parsed and handed
+      # over (with the team) to be validated and decoded. Token before limiter, so requests
+      # without a valid token cannot use up the room's or everyone's limit.
+      #   kind  the limiter bucket; team  false for registration (no token yet)
+      #   open  :registration or :attempts, the event state the write needs
+      def write(request, event, kind:, max: MAX_BODY_BYTES, team: true, open: nil, bearer_without_origin: false)
         unless same_origin?(request) || (bearer_without_origin && submission_origin_ok?(request))
           return json(403, error: 'Use the event pages on this Inferno site, or send your team token as a bearer token.')
         end
         return json(415, error: 'Expected JSON') unless request.media_type == 'application/json'
+
+        length = request.content_length.to_s
+        return json(411, error: 'Send the request with a Content-Length header.') unless length.match?(/\A\d{1,12}\z/)
+        return json(413, error: 'The request is too long.') if length.to_i > max
+        return json(409, error: ARCHIVED) if event.archived
+
+        closed = closed_response(event, open)
+        return closed if closed
+        return json(503, error: PAUSED) if @limiter.disabled?
+
+        row = nil
+        if team
+          token = bearer(request)
+          return json(401, error: NO_TOKEN) if token.nil?
+
+          row = @store.authenticate_team(event.id, token)
+        end
+        limited = limit(@limiter.admit_event(kind, request.ip))
+        return limited if limited
 
         raw = String.new(request.body&.read(max + 1).to_s, encoding: Encoding::UTF_8)
         return json(413, error: 'The request is too long.') if raw.bytesize > max
@@ -482,7 +487,7 @@ module InfernoPlatformTemplate
         data = JSON.parse(raw)
         return json(422, error: 'The request could not be read.') unless data.is_a?(Hash)
 
-        yield data
+        yield data, row
       rescue JSON::ParserError
         json(422, error: 'The request could not be read.')
       rescue Declaration::Invalid, SummaryBuilder::NotPublishable, Screenshot::Invalid => e
@@ -497,9 +502,21 @@ module InfernoPlatformTemplate
         json(409, error: 'Another change happened at the same moment. Please try again.')
       end
 
+      def closed_response(event, open)
+        case open
+        when :registration
+          json(409, error: 'Registration for this event has closed.') unless event.open_for_registration?(now)
+        when :attempts
+          unless event.open_for_attempts?(now)
+            json(409, error: "Submissions and reports are closed: the event is #{event.state(now)}. Practice runs until " \
+                             'practice ends; the event accepts submissions between its start and end.')
+          end
+        end
+      end
+
       def limit(decision)
         case decision
-        when :disabled then json(503, error: 'Event submissions are paused just now. Please try again later.')
+        when :disabled then json(503, error: PAUSED)
         when :source_limited, :global_limited then json(429, error: Middleware::TOO_MANY)
         end
       end

@@ -24,6 +24,8 @@
 #   interop: true
 #   archived: false                     true makes the live event read-only
 #   archive_note: ...                   optional, shown on the archive
+#   screenshot_storage_mb: 200          optional; total report screenshot bytes the event
+#                                       stores, after which screenshots are refused
 #
 # The registration code is never in the file: a file is committed, and a code in it would
 # be public. With code_required true and the variable unset, registration is closed
@@ -41,13 +43,14 @@ module InfernoPlatformTemplate
       DAY = 86_400
 
       KEYS = %w[id name description link starts_at ends_at practice_ends suites registration scoring interop
-                archived archive_note].freeze
+                archived archive_note screenshot_storage_mb].freeze
       REQUIRED = %w[id name starts_at ends_at suites registration].freeze
       REGISTRATION_KEYS = %w[code_required code_env].freeze
       SCORING_DEFAULTS = {
         'generated' => 60, 'retrieved' => 40, 'pasted' => 10,
         'per_section' => 10, 'sections_cap' => 100, 'must_support_max' => 60
       }.freeze
+      DEFAULT_SCREENSHOT_STORAGE_MB = 200
       EVENT_ID = /\A[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\z/
       ENV_NAME = /\A[A-Z][A-Z0-9_]{2,100}\z/
       # The event track is the AU PS track: scoring reads the AU PS kit's groups.
@@ -56,7 +59,11 @@ module InfernoPlatformTemplate
 
       Event = Struct.new(:id, :name, :description, :link, :starts_at, :ends_at, :practice_ends, :suites,
                          :code_required, :code_env, :points, :interop, :archived, :archive_note,
-                         keyword_init: true) do
+                         :screenshot_storage_mb, keyword_init: true) do
+        def screenshot_storage_bytes
+          screenshot_storage_mb * 1024 * 1024
+        end
+
         # archived, ended, live, practice or upcoming, in that order of precedence.
         def state(now = Time.now)
           return 'archived' if archived
@@ -172,7 +179,8 @@ module InfernoPlatformTemplate
           points: points(data['scoring'], name),
           interop: boolean(data.fetch('interop', true), 'interop', name),
           archived: boolean(data.fetch('archived', false), 'archived', name),
-          archive_note: text(data['archive_note'], 'archive_note', name, 1000)
+          archive_note: text(data['archive_note'], 'archive_note', name, 1000),
+          screenshot_storage_mb: storage(data.fetch('screenshot_storage_mb', DEFAULT_SCREENSHOT_STORAGE_MB), name)
         ).freeze
       end
 
@@ -246,6 +254,12 @@ module InfernoPlatformTemplate
           raise Invalid, "#{name}: scoring.#{key} must be a whole number from 0 to 1000" unless points.is_a?(Integer) && points.between?(0, 1000)
         end
         SCORING_DEFAULTS.merge(value.transform_keys(&:to_s)).freeze
+      end
+
+      def storage(value, name)
+        raise Invalid, "#{name}: screenshot_storage_mb must be a whole number from 1 to 100000" unless value.is_a?(Integer) && value.between?(1, 100_000)
+
+        value
       end
 
       def boolean(value, key, name)

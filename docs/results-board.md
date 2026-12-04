@@ -174,6 +174,7 @@ for example `au-ps-demo-2026.yml: unknown key scoring.generatd`.
 | `interop` | no | `true` (default) turns the exchange on |
 | `archived` | no | `true` makes the live event read-only (every write answers 409) |
 | `archive_note` | no | shown on the archive |
+| `screenshot_storage_mb` | no | total report screenshot storage for the event, in MB (200); past it, screenshots are refused with 507 and a report can still be sent without one |
 
 With `code_required: true` and the variable unset, registration is closed, not open.
 The shipped demo event is `au-ps-demo-2026` ("AU PS practice track (demo)"), whose code is
@@ -198,12 +199,16 @@ Reads (public unless noted, `Cache-Control: no-store`):
 - `GET /board/fhir/DocumentReference/:id`: a report as FHIR (custodian = the document's team, author = the reporting team, `context.related` = the Bundle, attachment = the screenshot by URL, never inline)
 
 Writes (JSON, same-origin `Origin`, Redis limits and the `board:disabled` kill switch,
-fail closed, bodies, tokens and session IDs never logged):
+fail closed, bodies, tokens and session IDs never logged). Every write runs its cheap
+checks before reading a byte of the body: method and path, content type, `Content-Length`
+against the route's cap (411 without one), the event's state, the kill switch, the team
+token, the limiter; only then is the body read, parsed, validated and (for a screenshot)
+decoded:
 
 - `POST /board/api/events/:event/teams {organisation, product, listed, registrationCode?, consent: {notCertification, testDataOnly}}`: 201 with `teamToken`, shown once
 - `POST /board/api/events/:event/team {listed}` with the token: change listing
 - `POST /board/api/events/:event/submissions {sessionId, shareDocument, syntheticDataOnly}` with `Authorization: Bearer <team token>`. This route alone also accepts a request with no `Origin` header when it carries a bearer token, so a CI job can submit with curl; a request with a foreign `Origin` is still refused. The bearer token is not something a browser attaches by itself, which is what the Origin check guards against. The session owner check applies in full.
-- `POST /board/api/events/:event/reports {documentId, outcome, note?, screenshot?, consent: {publicReport}}` with the token; body cap about 2 MB
+- `POST /board/api/events/:event/reports {documentId, outcome, note?, screenshot?, consent: {publicReport}}` with the token; body cap about 2 MB. One report per reporting team per document: a new one replaces the team's earlier report on that document, screenshot included (a unique index holds this). A screenshot that would take the event past `screenshot_storage_mb` is refused with 507 and the reason
 - `DELETE /board/api/events/:event/reports/:id` with the token: a team deletes its own report
 - `DELETE /board/api/events/:event/documents/:id` with the token: a team unshares its own document (the exchange page's "Unshare my document"); the content is deleted and the row kept as a tombstone, so reports on it say `documentStatus: withdrawn`
 

@@ -56,6 +56,20 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard, :results_board do
       expect(old[:board_documents].order(:id).select_map(%i[status content_json size_bytes]))
         .to eq([['shared', '{"resourceType":"Bundle"}', 24], ['superseded', '', 0]])
     end
+
+    it 'keeps each team\'s latest report per document, then holds one per team with a unique index' do
+      team = old[:board_teams].insert(public_id: 'T' * 22, event_id: 'some-event', publisher_id: old_publisher('team'),
+                                      token_digest: 'b' * 64, listed: true, registered_at: now)
+      document = old[:board_documents].insert(public_id: 'D' * 22, event_id: 'some-event', team_id: team, status: 'shared',
+                                              content_json: '{}', size_bytes: 2, sections_json: '{}', shared_at: now)
+      %w[failed_to_load loaded_with_issues loaded].each_with_index do |outcome, index|
+        old[:board_reports].insert(public_id: index.to_s * 22, event_id: 'some-event', document_id: document,
+                                   team_id: team, outcome: outcome, created_at: now)
+      end
+      2.times { RB::Schema.ensure!(old) }
+      expect(old[:board_reports].select_map(:outcome)).to eq(['loaded'])
+      expect(old.indexes(:board_reports)).to include(:board_reports_one_per_team)
+    end
   end
 
   describe 'session link' do

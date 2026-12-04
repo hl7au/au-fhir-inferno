@@ -520,6 +520,71 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       expect(every_board_row.to_s).not_to include(ResultsBoardEventSupport::DOC_MARKER)
     end
 
+    it 'keeps one report per reporting team per document, the newest replacing the older and its screenshot' do
+      post = lambda do |outcome, screenshot|
+        event_post(app, "#{base}/reports", { documentId: document_id, outcome: outcome, screenshot: screenshot,
+                                             consent: { publicReport: true } }, token: reader)
+      end
+      first = body(post.call('failed_to_load', Base64.strict_encode64(png_bytes)))['report']
+      second = post.call('loaded', nil)
+      expect(second.status).to eq(201)
+      expect(RB::Store.new.reports.select_map(%i[outcome screenshot_bytes])).to eq([['loaded', nil]])
+      expect(event_get(app, "#{base}/reports/#{first['id']}/screenshot").status).to eq(404)
+      store = RB::Store.new
+      duplicate = store.reports.first.except(:id).merge(public_id: 'D' * 22)
+      expect { store.reports.insert(duplicate) }.to raise_error(Sequel::UniqueConstraintViolation)
+    end
+
+    it 'refuses a screenshot once the event\'s screenshot storage is used up, and says so' do
+      small = event_config(screenshot_storage_mb: 1)
+      small_app = event_middleware(small)
+      owner_token = register_team(small_app, organisation: 'Team Owner (synthetic)')['teamToken']
+      doc = body(submit(event_session, owner_token, share: true, synthetic: true, target: small_app))['document']['id']
+      big = Base64.strict_encode64(png_bytes + ('0' * 700_000))
+      post = lambda do |token, screenshot|
+        event_post(small_app, "#{base}/reports", { documentId: doc, outcome: 'loaded', screenshot: screenshot,
+                                                   consent: { publicReport: true } }, token: token)
+      end
+      first = register_team(small_app, organisation: 'Team First (synthetic)')['teamToken']
+      second = register_team(small_app, organisation: 'Team Second (synthetic)')['teamToken']
+      expect(post.call(first, big).status).to eq(201)
+      full = post.call(second, big)
+      expect(full.status).to eq(507)
+      expect(body(full)['error']).to match(/screenshot storage is full/)
+      expect(post.call(second, nil).status).to eq(201)
+      # Replacing your own report frees its screenshot first.
+      expect(post.call(first, big).status).to eq(201)
+      expect(RB::Store.new.reports.sum(:screenshot_bytes)).to be <= 1024 * 1024
+    end
+
+    it 'checks length, kill switch, token and limiter before reading or decoding a report body' do
+      document_id
+      unread = Object.new.tap { |input| def input.read(*) = raise('the body was read') }
+      env = lambda do |token: nil, length: '100'|
+        request = Rack::MockRequest.env_for("#{base}/reports", method: 'POST', 'CONTENT_TYPE' => 'application/json',
+                                                                'HTTP_ORIGIN' => ResultsBoardSupport::ORIGIN)
+        request['HTTP_AUTHORIZATION'] = "Bearer #{token}" if token
+        request['rack.input'] = unread
+        length ? request.merge('CONTENT_LENGTH' => length) : request.except('CONTENT_LENGTH')
+      end
+      call = ->(**options) { app.call(env.call(**options))[0] }
+      expect(call.call(length: (RB::EventApi::MAX_REPORT_BYTES + 1).to_s)).to eq(413)
+      expect(call.call(length: nil)).to eq(411)
+      expect(call.call).to eq(401)
+      expect(call.call(token: 'Q' * 43)).to eq(403)
+
+      limiter = board_limiter(admit_event: :ok)
+      paused_app = event_middleware(event, limiter: limiter)
+      allow(limiter).to receive(:disabled?).and_return(true)
+      expect(paused_app.call(env.call(token: reader))[0]).to eq(503)
+      expect(limiter).not_to have_received(:admit_event)
+
+      # A bad screenshot with no token is refused for the token, before it is decoded.
+      bad = event_post(app, "#{base}/reports", { documentId: document_id, outcome: 'loaded', screenshot: 'not base64!',
+                                                 consent: { publicReport: true } })
+      expect(bad.status).to eq(401)
+    end
+
     it 'rejects every write once the event is archived' do
       document_id
       archived = event_middleware(event_config(archived: true))

@@ -10,6 +10,11 @@ module InfernoPlatformTemplate
     class Store
       class PracticeOver < StandardError; end
       class Closed < StandardError; end
+      # The event's screenshot storage (EventConfig screenshot_storage_mb) is used up.
+      class StorageFull < StandardError; end
+
+      STORAGE_FULL = 'This event\'s screenshot storage is full, so the screenshot was not stored. Send the report ' \
+                     'without a screenshot, or ask the event organisers.'.freeze
 
       REPORT_OUTCOMES = %w[loaded loaded_with_issues failed_to_load].freeze
       TEAM_NAME_TAKEN = 'A team with these organisation and product names is already registered in this event. If it ' \
@@ -155,16 +160,29 @@ module InfernoPlatformTemplate
 
       # ---- reports ----
 
+      # One report per reporting team per document: a new report replaces the team's earlier
+      # one on that document (and its screenshot), in one transaction; a unique index
+      # (Schema.one_report_per_team) holds it under concurrency. storage_limit: the event's
+      # total screenshot bytes; a screenshot that would take the event over it raises
+      # StorageFull and nothing changes.
       def create_report(event_id:, document_id:, team_id:, practice:, outcome:, note:, screenshot: nil,
-                        screenshot_type: nil, created_at: @clock.call)
+                        screenshot_type: nil, created_at: @clock.call, storage_limit: nil)
         raise ArgumentError, "Unknown outcome #{outcome}" unless REPORT_OUTCOMES.include?(outcome)
 
-        id = reports.insert(
-          public_id: self.class.public_id, event_id: event_id, document_id: document_id, team_id: team_id,
-          practice: practice, outcome: outcome, note: note,
-          screenshot: screenshot && Sequel.blob(screenshot), screenshot_type: screenshot && screenshot_type,
-          screenshot_bytes: screenshot&.bytesize, created_at: local(created_at)
-        )
+        id = db.transaction do
+          earlier = reports.where(document_id: document_id, team_id: team_id)
+          if screenshot && storage_limit
+            used = reports.where(event_id: event_id).exclude(id: earlier.select(:id)).sum(:screenshot_bytes).to_i
+            raise StorageFull, STORAGE_FULL if used + screenshot.bytesize > storage_limit
+          end
+          earlier.delete
+          reports.insert(
+            public_id: self.class.public_id, event_id: event_id, document_id: document_id, team_id: team_id,
+            practice: practice, outcome: outcome, note: note,
+            screenshot: screenshot && Sequel.blob(screenshot), screenshot_type: screenshot && screenshot_type,
+            screenshot_bytes: screenshot&.bytesize, created_at: local(created_at)
+          )
+        end
         find_report_by_id(id)
       end
 
