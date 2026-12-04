@@ -1,0 +1,53 @@
+---
+layout: page
+title: Submit to an event
+---
+
+<main class="content-container board-page" data-board-page="event-submit">
+  <div class="breadcrumb"><ul><li><a href="/">Home</a></li><li><a href="/board/">Results board</a></li>
+    <li><a id="event-crumb" href="/board/">Event</a></li><li>Submit a session</li></ul></div>
+  <h1 id="event-title">Submit a session</h1>
+  {% include board_common.html event=true %}
+
+  <section id="board-content" hidden>
+    <p id="event-banner" class="board-banner" role="status"></p>
+    <form id="submit-form" class="board-card board-form">
+      <label for="submit-session">Test session ID</label>
+      <input id="submit-session" type="text" maxlength="100" autocomplete="off" spellcheck="false"
+             placeholder="Filled in when you open this page from a test session">
+      <p class="board-hint">The session ID stays on this site. It is used once, on the server, to read the session's
+        results, and is not stored or shown.</p>
+      <label for="submit-token">Team token</label>
+      <input id="submit-token" type="password" maxlength="43" autocomplete="off" spellcheck="false">
+      <p class="board-hint">Kept in this page only while it is open; never saved in your browser.</p>
+
+      <h2>Interop exchange (optional, unscored)</h2>
+      <label class="board-choice"><input id="submit-share" type="checkbox">
+        <span>Share this session's document with the other teams in this event.</span></label>
+      <label class="board-choice"><input id="submit-synthetic" type="checkbox">
+        <span>The document contains synthetic data only.</span></label>
+      <p class="board-hint">Sharing copies the document the kit validated into the exchange: other registered teams
+        can download it, and their reports on it are public on the event pages. Before it is stored, Bundle.link,
+        Bundle.signature and every meta.source are removed, and each fullUrl on your server becomes a urn:uuid with
+        the references to it rewritten. If your server's address still appears anywhere else in the document (for
+        example a versioned reference, an attachment URL or the narrative), or something in it looks like a credential
+        (an access_token parameter, a Bearer token or a client_secret), the document is not shared and the result says
+        why; your attempt is scored either way. Nothing else from the session is copied. Leave this unticked to score
+        without sharing.</p>
+      <div class="board-actions"><button class="btn btn-attention" type="submit">Submit and score</button></div>
+      <p id="submit-status" role="status" aria-live="polite"></p>
+    </form>
+
+    <section id="submit-result" class="board-card" hidden aria-labelledby="submit-result-title">
+      <h2 id="submit-result-title">Result</h2>
+      <p id="submit-state" class="board-status"></p>
+      <dl class="board-facts" id="submit-facts"></dl>
+      <h2>Score breakdown</h2>
+      <ul class="board-breakdown" id="submit-breakdown"></ul>
+      <p id="submit-standing"></p>
+      <p id="submit-document"></p>
+      <p><a id="submit-event-link" href="/board/">View the event board</a></p>
+    </section>
+    <p id="board-error" class="board-status" role="status" hidden></p>
+  </section>
+</main>

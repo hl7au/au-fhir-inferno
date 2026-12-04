@@ -18,6 +18,12 @@ on:
   pull_request:
     # Preview images for `preview`-labelled PRs (any base). PR quality gating lives in
     # quality-control.yaml; this workflow's only PR job is building preview images.
+    #
+    # The `image-only` label builds the same <head-sha>-pr image WITHOUT a preview
+    # environment: the inferno-previews ApplicationSet in aehrc/sparked-argo generates
+    # only from the `preview` label, and a preview is public. It is for a PR whose image
+    # a reviewed Application in sparked-argo pins by SHA (the VPN-only results board
+    # proof of concept, apps/inferno-board-poc).
     types: [opened, synchronize, reopened, labeled]
 
 env:
@@ -31,10 +37,11 @@ concurrency:
 jobs:
   build-and-push-images:
     runs-on: ubuntu-latest
-    # Build on: any push to the trunk; OR a PR carrying the `preview` label.
+    # Build on: any push to the trunk; OR a PR carrying the `preview` or `image-only` label.
     if: >-
       github.event_name == 'push' ||
-      contains(github.event.pull_request.labels.*.name, 'preview')
+      contains(github.event.pull_request.labels.*.name, 'preview') ||
+      contains(github.event.pull_request.labels.*.name, 'image-only')
     permissions:
       contents: write
       packages: write
@@ -48,7 +55,7 @@ jobs:
         id: config
         run: |
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && \
-             [ "${{ contains(github.event.pull_request.labels.*.name, 'preview') }}" = "true" ]; then
+             [ "${{ contains(github.event.pull_request.labels.*.name, 'preview') || contains(github.event.pull_request.labels.*.name, 'image-only') }}" = "true" ]; then
             # Preview: dev-flavoured (Gemfile.dev), tagged by PR head SHA.
             echo "environment=pr" >> $GITHUB_OUTPUT
             echo "rake_task=web:generate_dev" >> $GITHUB_OUTPUT

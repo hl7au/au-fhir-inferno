@@ -1,0 +1,33 @@
+---
+layout: page
+title: Results board
+---
+
+<main class="content-container board-page" data-board-page="suite">
+  <div class="breadcrumb"><ul><li><a href="/">Home</a></li><li><a href="/board/">Results board</a></li>
+    <li id="board-crumb">Board</li></ul></div>
+  <h1 id="board-title">Results board</h1>
+  {% include board_common.html %}
+
+  <section id="board-content" hidden>
+    <p id="board-suite-line"></p>
+    <p class="board-status"><strong>Not ranked.</strong> <span id="board-not-ranked">Entries are listed
+      alphabetically by organisation and are not ranked. Test counts depend on the data each vendor loaded, so they
+      are not comparable between systems.</span></p>
+    <div class="board-table-wrap">
+      <table class="board-table" id="board-entries" hidden>
+        <thead><tr>
+          <th scope="col">Organisation</th><th scope="col">Product</th><th scope="col">Publisher identity</th>
+          <th scope="col">Scope</th><th scope="col">Required tests</th><th scope="col">Test kit</th>
+          <th scope="col">Run</th><th scope="col">Expires</th>
+          <th scope="col"><span class="visually-hidden">Link</span></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p id="board-empty" class="board-muted" hidden>No live entries for this suite.</p>
+    <p id="board-error" class="board-status" role="status" hidden></p>
+    <p class="board-hint">Required test counts are shown as pass, fail, error, skip, omit and not run. Skips depend on
+      the test data each vendor loaded.</p>
+  </section>
+</main>

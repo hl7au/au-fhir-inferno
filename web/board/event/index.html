@@ -1,0 +1,53 @@
+---
+layout: page
+title: Results board event
+---
+
+<main class="content-container board-page" data-board-page="event">
+  <div class="breadcrumb"><ul><li><a href="/">Home</a></li><li><a href="/board/">Results board</a></li>
+    <li id="event-crumb">Event</li></ul></div>
+  <h1 id="event-title">Event</h1>
+  {% include board_common.html event=true %}
+
+  <section id="board-content" hidden>
+    <p id="event-banner" class="board-banner" role="status"></p>
+    <p class="board-status"><strong>A connectathon game.</strong> <span id="event-game">This leaderboard is a
+      connectathon game inside a time-boxed event. Teams are ranked by points under this event's rules, for this
+      event only.</span></p>
+    <p id="event-description"></p>
+    <p id="event-window" class="board-hint"></p>
+    <p class="board-actions">
+      <a class="btn btn-secondary" id="event-join-link" href="/board/event/join/">Register a team</a>
+      <a class="btn btn-secondary" id="event-exchange-link" href="/board/event/exchange/">Interop exchange</a>
+    </p>
+
+    <h2 id="event-board-title">Leaderboard</h2>
+    <div class="board-table-wrap">
+      <table class="board-table" id="event-leaderboard" hidden>
+        <thead><tr>
+          <th scope="col" class="board-num">Rank</th><th scope="col">Team</th><th scope="col" class="board-num">Score</th>
+          <th scope="col">Score breakdown</th><th scope="col">Path</th><th scope="col" class="board-num">Attempts</th>
+          <th scope="col">Score reached</th><th scope="col">Tested with</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p id="event-empty" class="board-muted" hidden>No listed team has submitted yet.</p>
+    <p id="event-unlisted" class="board-hint" hidden></p>
+    <p id="board-error" class="board-status" role="status" hidden></p>
+
+    <h2>Rules</h2>
+    <ul id="event-rules"></ul>
+    <p class="board-hint" id="event-ms-measure"></p>
+
+    <h2>Submitting a session</h2>
+    <ol>
+      <li>Register your team and keep the team token you are shown.</li>
+      <li>Run an accepted AU PS suite against your system with synthetic data only.</li>
+      <li>From the finished session, choose <b>Submit to event</b> in the session footer, or call the submissions API
+        from your CI job with your team token.</li>
+    </ol>
+    <p>The board reads the session on the server and keeps only outcomes, counts and versions. It never stores, shows or
+      links to the session.</p>
+  </section>
+</main>

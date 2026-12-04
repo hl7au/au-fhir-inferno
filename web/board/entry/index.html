@@ -1,0 +1,70 @@
+---
+layout: page
+title: Results board entry
+---
+
+<main class="content-container board-page" data-board-page="entry">
+  <div class="breadcrumb"><ul><li><a href="/">Home</a></li><li><a href="/board/">Results board</a></li>
+    <li><a id="board-crumb-suite" href="/board/">Board</a></li><li>Entry</li></ul></div>
+  <h1 id="board-title">Results board entry</h1>
+  {% include board_common.html %}
+
+  <section id="board-content" hidden>
+    <p id="board-error" class="board-status" role="status" hidden></p>
+    <div id="board-entry" hidden>
+      <p id="board-state" class="board-status" hidden></p>
+      <p id="board-tested"></p>
+
+      <h2>What was tested</h2>
+      <dl class="board-facts" id="board-facts"></dl>
+
+      <h2>Counts</h2>
+      <p id="board-scope"></p>
+      <div class="board-table-wrap">
+        <table class="board-table" id="board-totals">
+          <thead><tr><th scope="col">Tests</th><th scope="col" class="board-num">Pass</th>
+            <th scope="col" class="board-num">Fail</th><th scope="col" class="board-num">Error</th>
+            <th scope="col" class="board-num">Skip</th><th scope="col" class="board-num">Omit</th>
+            <th scope="col" class="board-num">Not run</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <h2>By group</h2>
+      <div class="board-table-wrap">
+        <table class="board-table" id="board-groups">
+          <thead><tr><th scope="col">Group</th><th scope="col" class="board-num">Pass</th>
+            <th scope="col" class="board-num">Fail</th><th scope="col" class="board-num">Error</th>
+            <th scope="col" class="board-num">Skip</th><th scope="col" class="board-num">Omit</th>
+            <th scope="col" class="board-num">Not run</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="board-hint">Counts are for required tests; optional tests are listed separately below.</p>
+
+      <h2>Every test</h2>
+      <div id="board-tests"></div>
+
+      <h2>Evidence</h2>
+      <p>The evidence digest is the SHA-256 of this entry's summary document. Anyone holding a copy of the summary can
+        check it against the value shown here.</p>
+      <dl class="board-facts">
+        <dt>Evidence digest</dt><dd class="board-digest" id="board-digest"></dd>
+        <dt>Formats</dt><dd><a id="board-json" href="#">JSON entry</a> · <a id="board-summary" href="#">summary
+          document</a> · <a id="board-testreport" href="#">FHIR TestReport</a></dd>
+      </dl>
+
+      <details id="board-withdraw">
+        <summary>Withdraw this entry</summary>
+        <form class="board-form" id="board-withdraw-form">
+          <p>Only the publisher can withdraw an entry, with the management token shown when they first published.
+            A withdrawn entry stays readable, marked withdrawn, and its badge says so.</p>
+          <label for="board-withdraw-token">Management token</label>
+          <input id="board-withdraw-token" type="password" autocomplete="off" spellcheck="false" maxlength="43" required>
+          <div class="board-actions"><button class="btn btn-secondary" type="submit">Withdraw entry</button></div>
+          <p id="board-withdraw-status" role="status" aria-live="polite"></p>
+        </form>
+      </details>
+    </div>
+  </section>
+</main>

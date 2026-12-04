@@ -1,0 +1,44 @@
+---
+layout: page
+title: Results board
+---
+
+<main class="content-container board-page" data-board-page="home">
+  <div class="breadcrumb"><ul><li><a href="/">Home</a></li><li>Results board</li></ul></div>
+  <h1>Results board</h1>
+  <p>Vendors who run a test kit on this service can publish a summary of that run here. Each board covers one
+    implementation guide version and lists the systems tested against it, with what was run, what was skipped and
+    when the entry expires. An entry records that a test run happened and what it reported. It is not a mark of
+    quality and it does not rank systems against each other.</p>
+  {% include board_common.html %}
+
+  <section id="board-content" hidden>
+    <h2>Boards</h2>
+    <p id="board-paused" class="board-status" hidden>Publishing is paused just now. Existing entries remain readable.</p>
+    <div class="board-table-wrap">
+      <table class="board-table" id="board-list" hidden>
+        <thead><tr><th scope="col">Implementation guide</th><th scope="col">Test suite</th>
+          <th scope="col" class="board-num">Entries</th><th scope="col" class="board-num">Full-suite runs</th>
+          <th scope="col"><span class="visually-hidden">Link</span></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p id="board-empty" class="board-muted" hidden>No results have been published yet.</p>
+    <p id="board-error" class="board-status" role="status" hidden></p>
+
+    <h2>Events</h2>
+    <p>A connectathon event is a time-boxed track with its own rules, where teams are ranked as a game for that event
+      only. The boards above are never ranked.</p>
+    <ul id="board-events"></ul>
+    <p id="board-events-empty" class="board-muted" hidden>No events are configured here.</p>
+
+    <h2>How to publish a result</h2>
+    <ol>
+      <li>Run a test kit against your system with synthetic or test data only.</li>
+      <li>From the finished test session, choose <b>Publish this result</b> in the session footer.</li>
+      <li>Review the exact summary that will be public, declare your organisation and product, and publish.</li>
+    </ol>
+    <p>Only outcome counts and test titles are published. Inputs, messages, requests, responses, headers and your
+      endpoint address never leave the session, and the board never shows or links to a session.</p>
+  </section>
+</main>

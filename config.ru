@@ -9,6 +9,7 @@ require_relative 'lib/inferno_platform_template/request_host_redirects'
 require_relative 'lib/inferno_platform_template/database_pool'
 require_relative 'lib/inferno_platform_template/feedback_links'
 require_relative 'lib/inferno_platform_template/feedback_intake'
+require_relative 'lib/inferno_platform_template/results_board'
 
 # Per-runnable duration tracking (results.duration_ms) is dev-only while it is a
 # prototype of an inferno-core change, gated by RESULT_DURATION_ENABLED. The web process
@@ -73,6 +74,11 @@ use Rack::Deflater,
 # site never contains; the ordering is about intent rather than necessity.
 use InfernoPlatformTemplate::SuiteRedirects
 use InfernoPlatformTemplate::FeedbackIntake
+# The results board's API, FHIR and badge routes (/board/api/, /board/fhir/, /board/badges/).
+# Beside the feedback intake for the same reasons: same-origin JSON answered here, above
+# the logger and the tracer. Its pages are Jekyll pages, so StaticSite below serves them.
+# A pass-through unless RESULTS_BOARD_ENABLED=true.
+use InfernoPlatformTemplate::ResultsBoard::Middleware
 use InfernoPlatformTemplate::StaticSite
 
 # /site-config.json: the per-environment facts the kit pages read at runtime (where the
@@ -98,6 +104,16 @@ use(*OpenTelemetry::Instrumentation::Rack::Instrumentation.instance.middleware_a
 Inferno::Application.finalize!
 InfernoPlatformTemplate::FeedbackLinks.apply!
 InfernoPlatformTemplate::SuiteInputDefaults.apply!
+
+# The board's tables are created idempotently at boot (see results_board/schema.rb for why
+# this is not a db/migrate step), and its footer link added, only while it is enabled.
+if InfernoPlatformTemplate::ResultsBoard.enabled?
+  InfernoPlatformTemplate::ResultsBoard::Schema.ensure!
+  # Every config/board_events file, validated now: a typo or unknown key fails the boot
+  # naming the file and key, rather than surfacing on the first event request.
+  InfernoPlatformTemplate::ResultsBoard::EventConfig.events
+  InfernoPlatformTemplate::ResultsBoard::SessionLink.apply!
+end
 
 InfernoPlatformTemplate::DatabasePool.configure!
 
