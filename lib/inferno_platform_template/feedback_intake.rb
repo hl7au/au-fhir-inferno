@@ -40,8 +40,8 @@ module InfernoPlatformTemplate
     # A secret-named key in snake, kebab or camel case, with any prefix (so
     # INFERNO_CLIENT_SECRET too), then a value of 6 or more characters that contains a
     # digit. The value may hold any punctuation a password or a percent-encoded form
-    # body can (P@ssw0rd, p%40ss1), but stops at whitespace, quotes, separators, ":"
-    # and brackets, so a URL, a time or "[redacted]" is not taken for a secret, and a
+    # body can (P@ssw0rd, p%40ss1), but stops at whitespace, quotes, separators, ":",
+    # "?" and brackets, so a URL, a time or "[redacted]" is not taken for a secret, and a
     # value starting with a date is skipped. Prose such as "the access token expired"
     # has no ":" or "=" and passes. A bare "token" key is left out: FHIR has a token
     # search parameter type, so "code token: 85354-9" is ordinary report text.
@@ -49,7 +49,7 @@ module InfernoPlatformTemplate
       (?<![A-Za-z])
       (?:client[_-]?secret|(?:access|refresh|id|auth|session|bearer|api)[_-]?token|api[_-]?key|secret[_-]?key|passw(?:or)?d|secret)
       ["']?\s*[:=]\s*["']?
-      (?!\d{4}-\d\d-\d\d(?:$|[^0-9A-Za-z]|T\d))(?=[^\s"'&,;:{}\[\]()<>]*\d)[^\s"'&,;:{}\[\]()<>]{6,}
+      (?!\d{4}-\d\d-\d\d(?:$|[^0-9A-Za-z]|T\d))(?=[^\s"'&,;:?{}\[\]()<>]*\d)[^\s"'&,;:?{}\[\]()<>]{6,}
     }xi
     URL_USERINFO = %r{://[^/\s:@]*:[^/\s@]+@}
     PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/

@@ -246,7 +246,8 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
           'token: 401 Unauthorized', 'password: correct horse',
           'Observation search by code token: 85354-9 returned nothing',
           'identifier token: 8003608833357361 was not matched', 'token: 2.0.0-ballot', 'token: HTTP/1.1 401',
-          'secret: 2025-01-01 is when it was rotated'
+          'secret: 2025-01-01 is when it was rotated',
+          'access_token: Observation?code=85354-9 was the query'
         ].each do |value|
           expect(preview_status(report.merge(actual: value))).to eq(200), value
         end
