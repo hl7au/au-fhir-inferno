@@ -25,7 +25,11 @@ module InfernoPlatformTemplate
         SecureRandom.urlsafe_base64(32)
       end
 
-      def initialize(db = nil, clock: -> { Time.now.utc })
+      # Times are written in local time, which is how Inferno writes its own: Postgres
+      # DateTime columns are timestamp without time zone and Sequel reads them back as
+      # local time, so a UTC-shifted write would come back wrong off a UTC host. Expiry is
+      # compared in Ruby, not SQL, because sqlite compares these columns as strings.
+      def initialize(db = nil, clock: -> { Time.now })
         @db = db
         @clock = clock
       end
@@ -45,7 +49,7 @@ module InfernoPlatformTemplate
       # Creates a publisher. Returns [publisher_row, token]; the token is shown once.
       def create_publisher(organisation:, product:, product_version: nil, verification_level: 'self_declared',
                            synthetic: false, slug: nil, token: self.class.new_token)
-        now = @clock.call
+        now = local(@clock.call)
         id = publishers.insert(
           slug: slug || unique_slug(organisation, product),
           organisation: organisation, product: product, product_version: product_version,
@@ -70,13 +74,13 @@ module InfernoPlatformTemplate
       end
 
       def update_publisher(publisher_id, **fields)
-        publishers.where(id: publisher_id).update(fields.merge(updated_at: @clock.call))
+        publishers.where(id: publisher_id).update(fields.merge(updated_at: local(@clock.call)))
       end
 
       def set_verification(slug, level)
         raise ArgumentError, "Unknown verification level #{level}" unless Declaration::VERIFICATION_LEVELS.include?(level)
 
-        count = publishers.where(slug: slug.to_s).update(verification_level: level, updated_at: @clock.call)
+        count = publishers.where(slug: slug.to_s).update(verification_level: level, updated_at: local(@clock.call))
         raise NotFound, "No publisher #{slug}" if count.zero?
       end
 
@@ -84,7 +88,8 @@ module InfernoPlatformTemplate
       # for the same suite becomes superseded, in the same transaction, before the insert,
       # so the partial unique index (one live entry per publisher per suite) always holds.
       def publish(publisher_id:, summary:, session_reference: nil, published_at: @clock.call, status: 'published')
-        run_finished_at = Time.iso8601(summary.fetch('runFinishedAt'))
+        run_finished_at = local(Time.iso8601(summary.fetch('runFinishedAt')))
+        published_at = local(published_at)
         public_id = SecureRandom.alphanumeric(22)
         db.transaction do
           if status == 'published'
@@ -101,7 +106,7 @@ module InfernoPlatformTemplate
             inferno_core_version: summary['infernoCoreVersion'],
             validator: summary['validator'], terminology_server: summary['terminologyServer'],
             run_finished_at: run_finished_at, published_at: published_at,
-            expires_at: expiry_for(run_finished_at),
+            expires_at: local(expiry_for(run_finished_at)),
             status: status, status_changed_at: status == 'published' ? nil : published_at,
             scope: summary.fetch('scope'),
             summary_json: SummaryBuilder.canonical_json(summary),
@@ -127,7 +132,7 @@ module InfernoPlatformTemplate
       # Moderator path (rake board:withdraw): no token.
       def withdraw!(public_id)
         entries.where(public_id: public_id.to_s).exclude(status: 'withdrawn')
-               .update(status: 'withdrawn', status_changed_at: @clock.call)
+               .update(status: 'withdrawn', status_changed_at: local(@clock.call))
         find_entry(public_id)
       end
 
@@ -140,9 +145,9 @@ module InfernoPlatformTemplate
       # Live (published, unexpired) entries for a suite, alphabetical by organisation then
       # product. Sorted here rather than in SQL so sqlite and Postgres collate alike.
       def live_entries(suite_id: nil, now: @clock.call)
-        scope = entries.where(status: 'published').where(Sequel[:expires_at] > now)
+        scope = entries.where(status: 'published')
         scope = scope.where(suite_id: suite_id.to_s) if suite_id
-        rows = scope.all
+        rows = scope.all.select { |row| row[:expires_at] > now }
         publisher_rows = publishers.where(id: rows.map { |row| row[:publisher_id] }.uniq).to_h { |row| [row[:id], row] }
         rows.each { |row| row[:publisher] = publisher_rows.fetch(row[:publisher_id]) }
             .sort_by { |row| [row[:publisher][:organisation].downcase, row[:publisher][:product].downcase, row[:public_id]] }
@@ -167,6 +172,10 @@ module InfernoPlatformTemplate
       end
 
       private
+
+      def local(time)
+        time.getlocal
+      end
 
       def attach_publisher(row)
         row.merge(publisher: publishers.where(id: row[:publisher_id]).first)
