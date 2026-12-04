@@ -166,6 +166,83 @@ When a report needs private evidence, ask for that through a separate private
 channel while keeping the public issue free of test data. Zulip can host the
 early discussion; link its public topic from the issue when it informs the fix.
 
+### Moderator card
+
+What the person on watch during an event needs, in the order they need it.
+
+**Before the event**
+
+- A GitHub role on `hl7au/au-fhir-inferno` of **write** or higher (maintain
+  is what current maintainers hold): triage can close and reopen issues but
+  cannot lock them or remove edit history.
+- Issue deletion enabled and tested. In an organisation repository even an
+  admin cannot delete an issue until an organisation owner allows it
+  (organisation settings, Member privileges, "Allow members to delete issues
+  for this organization"). As of 4 Dec 2026 it is off: GraphQL
+  `viewerCanDelete` is false for the repository admin.
+- Notifications for new issues only: on the repository page, **Watch, Custom,
+  Issues**. Account-free reports are authored by `inferno-feedback-bot`; the
+  queue is
+  <https://github.com/hl7au/au-fhir-inferno/issues?q=is%3Aissue+is%3Aopen+author%3Ainferno-feedback-bot>.
+  Reports through the GitHub issue form carry the `[Inferno feedback]` title
+  prefix and the reporter's own account.
+- A named person with `kubectl` access to `prod-inferno` (context `sparkey`)
+  who can run the kill switch, and a way to reach them during event hours.
+
+**When a report arrives**
+
+1. Read it for a secret, a session ID or real patient data first. The intake
+   refuses session links and common credential shapes, but an opaque token, a
+   bare session ID, a real name or a real identifier can still get through.
+2. Abuse or spam: close it as not planned and lock it. Several in a short
+   time: pause the intake (below) and tell the people on watch.
+3. A genuine report: acknowledge it in the issue within the event day, then
+   follow the steps under Moderation above.
+
+**When an issue holds a secret or real patient data**
+
+Editing the body alone is not enough: GitHub keeps the edit history, which
+anyone can open. Act in this order:
+
+1. Edit the body to remove the secret, then open the edit history and delete
+   the earlier revision (write access needed). That takes it off the page at
+   once. A title cannot be scrubbed this way, because its old value stays in
+   the timeline; the intake builds titles only from test names, so this
+   matters only for issues opened through the GitHub form.
+2. Ask a repository admin to delete the issue, if deletion is enabled.
+3. Treat the secret as leaked regardless: everyone watching the repository was
+   emailed the original body. If the reporter chose to publish a contact,
+   tell them privately to rotate the credential. An anonymous reporter cannot
+   be reached, so the credential's owner may never learn of it.
+4. A session ID is a credential too: anyone holding it can read that session's
+   stored inputs. Ask a platform maintainer to delete that session from the
+   Inferno database.
+
+**Pausing the intake**
+
+- From the cluster (immediate, no restart):
+  `kubectl --context sparkey -n prod-inferno exec deploy/inferno-redis -- redis-cli SET feedback:disabled 1`;
+  resume with
+  `kubectl --context sparkey -n prod-inferno exec deploy/inferno-redis -- redis-cli DEL feedback:disabled`.
+  Check with
+  `curl -s https://inferno.hl7.org.au/feedback/api/config`, which should read
+  `{"enabled":false}` while paused.
+- Without cluster access, a repository maintainer or admin can limit interactions to
+  collaborators for 24 hours (**Settings, Moderation options, Interaction
+  limits**). That also blocks `inferno-feedback-bot`, which is not a
+  collaborator, so account-free posts fail with "The issue could not be
+  posted" and the GitHub fallback is closed to non-collaborators too. Use it
+  only when the cluster route is unavailable; it is undone from the same page.
+  (Not yet exercised against this intake.)
+
+**Finding the session behind a report**
+
+The issue carries a feedback reference (`fb2-...`), never the session ID. See
+Trace correlation above for how to resolve it. The Inferno Failing Tests
+dashboard (<https://monitoring.sparked-fhir.com/d/inferno-failing-tests>) shows
+whether other sessions are failing the same test, which separates a kit
+problem from one server's behaviour. It looks back only 48 hours.
+
 ## Local extension pattern and upstream improvement
 
 The result action is a small adapter loaded by the platform banner. It attaches
