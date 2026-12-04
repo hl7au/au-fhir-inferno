@@ -118,7 +118,7 @@ Proposed AU PS track scoring (all values are event configuration, not code):
 
 | Component | Points | Rule |
 |---|---|---|
-| Gate | 0 if it fails | Any failed or errored required test in the path being scored makes the attempt 0. A terminology or validator infrastructure error makes it unscored instead |
+| Gate | 0 if it fails | Any failed or errored required test in the path being scored makes the attempt 0. The AU PS Bundle validation test must pass: an omit (validation unticked) or any other required omit or skip outside a short named allowlist makes the attempt "not validated", also 0. A terminology or validator infrastructure error makes it unscored instead |
 | Base, generated | 60 | The kit called `$summary` on the live endpoint and the returned document passed |
 | Base, retrieved | 40 | The kit retrieved an existing document from the live endpoint and it passed (including the bundle-instance group when it read the Bundle by id from the server) |
 | Base, pasted | 10 | A bundle supplied by hand passed. Deliberately low: the IG example passes this |

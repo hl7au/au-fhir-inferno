@@ -112,6 +112,55 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventScoring, :results_boa
       expect(described_class.score([facts], points)['state']).to eq('failed')
     end
 
+    it 'is not_validated, worth nothing, when the bundle validation test was omitted or every other test omitted' do
+      valid = 'suite_generate_au_ps_using_ips_summary_validation_tests_bundle_validation_bundle_valid'
+      omitted = facts_for('generated', outcomes: { valid => 'omit' })
+      expect(omitted.reason).to eq('not_validated')
+      expect(described_class.score([omitted], points)).to include('state' => 'not_validated', 'score' => 0)
+
+      # The acquisition passed and every other required test was omitted.
+      path = path_spec('generated')
+      tests = described_class.path_tests(suite, path)
+      all_omit = tests.to_h do |row|
+        [row[:test].id.to_s, described_class.last_segment(row[:test]).match?(path[:acquisition]) ? 'pass' : 'omit']
+      end
+      facts = described_class.path_facts(suite, path, outcomes: all_omit, document: test_document(sections: 10))
+      expect(described_class.score([facts], points)).to include('state' => 'not_validated', 'score' => 0)
+    end
+
+    it 'blocks any other required omit or skip unless the allowlist names it' do
+      segment = 'suite_generate_au_ps_using_ips_summary_validation_tests_au_ps_bundle_must_support_conformance_bundle_must_support_populated'
+      %w[omit skip].each do |outcome|
+        facts = facts_for('generated', outcomes: { segment => outcome })
+        expect(facts.unchecked).to eq([test_id('generated', segment)])
+        expect(described_class.score([facts], points)['state']).to eq('not_validated')
+      end
+
+      allowed = facts_for('generated', outcomes: {
+        'suite_generate_au_ps_using_ips_summary_validation_tests_bundle_validation_bundle_valid_ips' => 'omit',
+        'suite_generate_au_ps_using_ips_summary_validation_tests_au_ps_composition_author_author_ms_elements' => 'omit',
+        'suite_generate_au_ps_using_ips_summary_validation_tests_au_ps_composition_author_author_ms_subelements' => 'omit',
+        'suite_generate_au_ps_using_ips_summary_validation_tests_au_ps_composition_author_author_ms_identifier_slices' => 'omit',
+        'suite_generate_au_ps_using_ips_summary_validation_tests_au_ps_composition_subject_subject_ms_subelements_populated' => 'omit'
+      })
+      expect(described_class.score([allowed], points)['state']).to eq('scored')
+      expect(RB::EventScoring::OMIT_ALLOWED.keys.size).to eq(5)
+    end
+
+    it 'is not_validated when the validation result is from a different run than the document' do
+      path = path_spec('generated')
+      outcomes = described_class.path_tests(suite, path).to_h { |row| [row[:test].id.to_s, 'pass'] }
+      facts = described_class.path_facts(suite, path, outcomes: outcomes, document: test_document, same_run: false)
+      expect(described_class.score([facts], points)['state']).to eq('not_validated')
+    end
+
+    it 'prefers the scored path over a not_validated one' do
+      valid = 'suite_generate_au_ps_using_ips_summary_validation_tests_bundle_validation_bundle_valid'
+      result = described_class.score([facts_for('generated', outcomes: { valid => 'omit' }), facts_for('pasted')], points)
+      expect(result).to include('state' => 'scored', 'path' => 'pasted')
+      expect(result['breakdown']['paths']).to include({ 'path' => 'generated', 'outcome' => 'not_validated' })
+    end
+
     it 'is unscored_retry when every failure in a path is an infrastructure failure' do
       valid = 'suite_generate_au_ps_using_ips_summary_validation_tests_bundle_validation_bundle_valid'
       infra = facts_for('generated', outcomes: { valid => 'error' }, infra: Set[test_id('generated', valid)])

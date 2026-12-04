@@ -165,6 +165,19 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       expect(row).to include('score' => first['score'], 'attempts' => 2, 'latestUnscored' => true, 'latestState' => 'unscored_retry')
     end
 
+    it 'records a run with AU PS Bundle Validation unticked as not_validated, which never replaces the best' do
+      token = registered
+      first = body(submit(event_session, token))['attempt']
+      unticked = event_session(
+        body: JSON.generate(test_document(sections: 9)),
+        outcomes: { 'suite_generate_au_ps_using_ips_summary_validation_tests_bundle_validation_bundle_valid' => 'omit' }
+      )
+      second = body(submit(unticked, token))
+      expect(second['attempt']).to include('state' => 'not_validated', 'score' => 0)
+      expect(second['attempt']['explanation']).to match(/AU PS Bundle Validation ticked/)
+      expect(second['standing']['score']).to eq(first['score'])
+    end
+
     it 'records a genuine failure as failed, worth 0' do
       token = registered
       failing = event_session(outcomes: { 'suite_generate_au_ps_using_ips_summary_validation_tests_bundle_validation_bundle_valid' => 'fail' },

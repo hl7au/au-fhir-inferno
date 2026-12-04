@@ -163,7 +163,7 @@ module InfernoPlatformTemplate
           # Made before practice_ends: wiped by practice resets and never on the live board.
           TrueClass :practice, null: false, default: false
           DateTime :submitted_at, null: false
-          # scored, failed or unscored_retry.
+          # scored, failed, not_validated or unscored_retry.
           String :state, size: 16, null: false
           # generated, retrieved or pasted (the scored path, or the path shown when none passed).
           String :path, size: 16

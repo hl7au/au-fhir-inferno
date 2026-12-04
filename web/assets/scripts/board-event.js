@@ -15,7 +15,9 @@
   const TOKEN = /^[A-Za-z0-9_-]{43}$/;
   const MAX_SCREENSHOT = 1500000;
   const OUTCOME_LABELS = { loaded: 'Loaded', loaded_with_issues: 'Loaded with issues', failed_to_load: 'Failed to load' };
-  const STATE_LABELS = { scored: 'Scored', failed: 'Failed (0 points)', unscored_retry: 'Unscored, retry' };
+  const STATE_LABELS = {
+    scored: 'Scored', failed: 'Failed (0 points)', not_validated: 'Not validated (0 points)', unscored_retry: 'Unscored, retry'
+  };
 
   function el(tag, text, className) {
     const node = document.createElement(tag);

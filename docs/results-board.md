@@ -235,11 +235,20 @@ event accepts, then looks at the AU PS kit's three bundle groups:
 A path ran when its acquisition test has a pass, fail or error. A session with no path run
 is refused (422) and not recorded.
 
-- **Gate.** A path passes when every required test in its group has a result and none
-  failed or errored. Required means the test is not optional and is in no optional group
-  (the kit's custodian, attester and undefined-sections groups are optional). Skips and
-  omits do not fail the gate. The scored path is the highest-value path that passed. With
-  none, the attempt scores 0 and is `failed`, or `unscored_retry` (below).
+- **Gate.** A path passes when every required test in its group has a result, none
+  failed or errored, its AU PS Bundle validation test (`..._bundle_validation_bundle_valid`)
+  passed in the same run that obtained the document, and no other required test was
+  omitted or skipped. Required means the test is not optional and is in no optional group
+  (the kit's custodian, attester and undefined-sections groups are optional). The kit
+  omits its validation test when "AU PS Bundle Validation" is unticked in "Validate
+  Against", so an omit there is not a pass. `EventScoring::OMIT_ALLOWED` names the few
+  required tests that may omit or skip, each with the kit's reason: IPS Bundle validation
+  (off by default), the author checks (a Device author, or a type with no Must Support
+  sub-elements or identifier slices) and the subject sub-element check (a type with no
+  Must Support sub-elements). The scored path is the highest-value path that passed.
+  With none, the attempt scores 0 and is `unscored_retry` (below), `not_validated` (a
+  path that otherwise passed but was not validated, with the message "run the group with
+  AU PS Bundle Validation ticked") or `failed`.
 - **Sections.** +10 per distinct populated Composition section, cap +100. Distinct by the
   first coding with both system and code, else by the trimmed, case-folded title; sections
   with neither count as one. Populated means at least one `entry.reference` that matches an
@@ -259,8 +268,8 @@ is refused (422) and not recorded.
   whole check.
 - **No per-resource points.**
 - **Standing** is a team's best scored attempt. Ties go to the team that reached the score
-  first (then the earlier attempt). Failed and unscored attempts score nothing and never
-  lower a standing. Ranks are among listed teams only.
+  first (then the earlier attempt). Failed, not validated and unscored attempts score
+  nothing and never lower a standing. Ranks are among listed teams only.
 
 Each attempt stores its state, path, score, breakdown (base, sections, must-support, the
 required-test counts in the scored path and the outcome of every path that ran), the
@@ -287,9 +296,9 @@ Limits, plainly:
   a genuine failure.
 - It is lenient the other way: a test whose messages include an infrastructure message is
   treated as infrastructure even if it also has a genuine error.
-- Neither mistake changes a standing. `failed` and `unscored_retry` are both worth nothing
-  and never replace a best; the difference is the explanation the team sees and the "retry"
-  flag on the leaderboard.
+- Neither mistake changes a standing. `failed`, `not_validated` and `unscored_retry` are
+  all worth nothing and never replace a best; the difference is the explanation the team
+  sees and the "retry" flag on the leaderboard.
 - Message wording is the validator's and can change between validator releases. The
   patterns were read from validator_cli 7.0.3; check them when the validator moves.
 

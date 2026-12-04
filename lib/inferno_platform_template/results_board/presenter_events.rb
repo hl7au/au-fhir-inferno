@@ -12,6 +12,9 @@ module InfernoPlatformTemplate
         'scored' => 'Scored. Your standing is your best scored attempt; a lower attempt never replaces it.',
         'failed' => 'Not scored: a required test in the scored path failed or errored, so this attempt is worth 0 ' \
                     'points. Your earlier best, if any, stands. Fix the document and submit a new session.',
+        'not_validated' => 'Not scored: the document was not validated in this run, or a required check was omitted or ' \
+                           'skipped, so this attempt is worth 0 points. Run the group with AU PS Bundle Validation ticked ' \
+                           'in Validate Against, and submit the new session. Your earlier best, if any, stands.',
         'unscored_retry' => 'Unscored, please retry: the validator or terminology server failed during this run, ' \
                             'which is not your fault. The attempt is worth nothing and does not replace your best. ' \
                             'Run the session again and resubmit.'
@@ -56,6 +59,8 @@ module InfernoPlatformTemplate
           "one the kit retrieved from your live endpoint earns #{p['retrieved']}; a pasted bundle earns #{p['pasted']}. " \
           'If a session ran more than one of these, the highest-value path that passed is scored.',
           'Any failed or errored required test in the scored path makes the attempt worth 0 points.',
+          'The scored path\'s AU PS Bundle validation test must pass: a run with AU PS Bundle Validation unticked, or ' \
+          'with another required check omitted or skipped, is not validated and worth 0 points.',
           'If the validator or terminology server fails during your run, the attempt is unscored: it is worth nothing, ' \
           'never replaces your best, and you should run it again.',
           "Each distinct Composition section with at least one entry that resolves inside the Bundle adds " \

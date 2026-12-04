@@ -13,10 +13,14 @@
 # acquisition test has a pass, fail or error. The scored path is the highest-value path
 # that ran and passed the gate; with none, the attempt is failed or unscored_retry.
 #
-# Gate. A path passes when every required test in its group has a result and none failed
-# or errored. Required means the test is not optional and sits in no optional group
-# (custodian, attester and undefined sections are optional groups in the kit). Skips and
-# omits do not fail the gate: the kit skips a custodian check when there is no custodian.
+# Gate. A path passes when every required test in its group has a result, none failed or
+# errored, its AU PS Bundle validation test (VALIDATION_TEST) passed, and no other required
+# test was omitted or skipped unless OMIT_ALLOWED names it. Required means the test is not
+# optional and sits in no optional group (custodian, attester and undefined sections are
+# optional groups in the kit, so their skips never matter). The kit omits its validation
+# test when "AU PS Bundle Validation" is unticked in its "Validate Against" input, so an
+# omit is not a pass: a path that ran without validating its document is not_validated,
+# worth nothing, and never replaces a team's best.
 #
 # Unscored. When no path passed and every failed or errored required test in some path
 # that ran is explained by an infrastructure failure (EventEvidence::INFRASTRUCTURE), the
@@ -59,22 +63,57 @@ module InfernoPlatformTemplate
       MUST_SUPPORT_TEST = /(?:must_support|_ms_)/
       MUST_SUPPORT_MEASURE = 'kit_tests'.freeze
 
-      STATES = %w[scored failed unscored_retry].freeze
+      # The test that validates the path's document against the AU PS Bundle profile
+      # (au_ps_inferno 1.1.0 BundleIsValidClass). Its outcome must be pass for the path to
+      # score: the kit omits it when AU PS Bundle Validation is not ticked.
+      VALIDATION_TEST = /bundle_validation_bundle_valid\z/
+
+      # Required tests in a scored path that may be omitted or skipped without blocking the
+      # gate, matched on the end of the test id's last segment. Every other required omit
+      # or skip makes the attempt not_validated. Read from au_ps_inferno 1.1.0; check this
+      # list when the kit moves.
+      OMIT_ALLOWED = {
+        # IpsBundleIsValidClass omits unless "IPS Bundle Validation" is ticked, and the
+        # input defaults to AU PS validation only. IPS validation is extra to the AU PS
+        # validation the gate requires.
+        'bundle_validation_bundle_valid_ips' => /bundle_validation_bundle_valid_ips\z/,
+        # The author checks omit when Composition.author resolves to a Device
+        # (author_and_device_resource?), which the IG allows; the sub-element check also
+        # omits when the author's type defines no complex Must Support element, and the
+        # identifier slice check when the author's type defines no Must Support identifier
+        # slice (for example RelatedPerson).
+        'author_ms_elements' => /_author_author_ms_elements\z/,
+        'author_ms_subelements' => /_author_author_ms_subelements\z/,
+        'author_ms_identifier_slices' => /_author_author_ms_identifier_slices\z/,
+        # Omits when the subject's type defines no complex Must Support element
+        # (ms_sub_elements_populated_message), a fact of the profile, not of the document.
+        'subject_ms_subelements_populated' => /_subject_subject_ms_subelements_populated\z/
+      }.freeze
+
+      STATES = %w[scored failed not_validated unscored_retry].freeze
       PASSING = %w[pass].freeze
 
-      # Facts for one path. outcomes, warned and infra are keyed by test id.
-      PathFacts = Struct.new(:key, :group_id, :ran, :complete, :failed, :errored, :infra, :ms_total, :ms_with_data,
-                             :counts, :document, :document_source, keyword_init: true) do
+      # Facts for one path. outcomes, warned and infra are keyed by test id. validated: the
+      # validation test passed in the same run that obtained the document. unchecked: ids of
+      # required tests omitted or skipped outside OMIT_ALLOWED.
+      PathFacts = Struct.new(:key, :group_id, :ran, :complete, :failed, :errored, :infra, :validated, :unchecked,
+                             :ms_total, :ms_with_data, :counts, :document, :document_source, keyword_init: true) do
         def passed_gate?
-          ran && complete && failed.empty? && errored.empty?
+          ran && complete && failed.empty? && errored.empty? && checked?
+        end
+
+        # The document was validated and every required check ran.
+        def checked?
+          validated && unchecked.empty?
         end
 
         def reason
           return 'passed' if passed_gate?
           return 'infrastructure' if infra
           return 'incomplete' unless complete
+          return 'failed' unless failed.empty? && errored.empty?
 
-          'failed'
+          'not_validated'
         end
       end
 
@@ -102,12 +141,25 @@ module InfernoPlatformTemplate
         last_segment(test).match?(MUST_SUPPORT_TEST)
       end
 
+      def validation_test?(test)
+        last_segment(test).match?(VALIDATION_TEST)
+      end
+
+      def omit_allowed?(test)
+        segment = last_segment(test)
+        OMIT_ALLOWED.each_value.any? { |pattern| segment.match?(pattern) }
+      end
+
       # outcomes: test id => board outcome (pass fail error skip omit not_run).
       # warned: test ids whose run recorded a warning or error message.
       # infra: test ids whose failure is an infrastructure failure.
       # document: the parsed Bundle (a Hash) this path obtained, or nil.
-      # retrieved_by_id: the Bundle instance group read its Bundle from the server.
-      def path_facts(suite, path, outcomes:, warned: Set.new, infra: Set.new, document: nil, document_source: nil)
+      # document_source: server_read when the Bundle instance group read its Bundle from the
+      # server by ID (scored as retrieved).
+      # same_run: the validation test's result is from the run that obtained the document
+      # (scratch, which carries the Bundle between tests, lasts one run).
+      def path_facts(suite, path, outcomes:, warned: Set.new, infra: Set.new, document: nil, document_source: nil,
+                     same_run: true)
         tests = path_tests(suite, path)
         acquisition = tests.find { |row| last_segment(row[:test]).match?(path[:acquisition]) }
         outcome = ->(row) { outcomes.fetch(row[:test].id.to_s, 'not_run') }
@@ -115,6 +167,10 @@ module InfernoPlatformTemplate
         failed = required.select { |row| outcome.call(row) == 'fail' }.map { |row| row[:test].id.to_s }
         errored = required.select { |row| outcome.call(row) == 'error' }.map { |row| row[:test].id.to_s }
         broken = failed + errored
+        validation = required.find { |row| validation_test?(row[:test]) }
+        unchecked = required.select { |row| %w[omit skip].include?(outcome.call(row)) }
+                            .reject { |row| row.equal?(validation) || omit_allowed?(row[:test]) }
+                            .map { |row| row[:test].id.to_s }
         ms = tests.select { |row| must_support?(row[:test]) }
         key = path[:key]
         key = 'retrieved' if key == 'pasted' && document_source == 'server_read'
@@ -124,6 +180,8 @@ module InfernoPlatformTemplate
           complete: required.none? { |row| outcome.call(row) == 'not_run' },
           failed: failed, errored: errored,
           infra: broken.any? && broken.all? { |id| infra.include?(id) },
+          validated: !validation.nil? && outcome.call(validation) == 'pass' && same_run,
+          unchecked: unchecked,
           ms_total: ms.size,
           ms_with_data: ms.count { |row| outcome.call(row) == 'pass' && !warned.include?(row[:test].id.to_s) },
           counts: SummaryBuilder::OUTCOMES.to_h { |name| [name, required.count { |row| outcome.call(row) == name }] },
@@ -142,7 +200,11 @@ module InfernoPlatformTemplate
 
         if best.nil?
           shown = ran.max_by { |fact| [value(fact, points), -PATH_ORDER.index(fact.key)] }
-          state = ran.any?(&:infra) ? 'unscored_retry' : 'failed'
+          state =
+            if ran.any?(&:infra) then 'unscored_retry'
+            elsif ran.any? { |fact| fact.reason == 'not_validated' } then 'not_validated'
+            else 'failed'
+            end
           return {
             'state' => state, 'path' => shown&.key, 'score' => 0, 'scoredFacts' => shown,
             'breakdown' => { 'base' => 0, 'sections' => nil, 'mustSupport' => nil, 'total' => 0,
