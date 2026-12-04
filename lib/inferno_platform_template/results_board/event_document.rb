@@ -6,7 +6,8 @@
 #   generated and retrieved  the response_body of the request the AU PS acquisition test
 #                            recorded for that result (never any other request: recorded
 #                            bodies elsewhere in a session can hold token responses)
-#   pasted                   the bundle_resource input, never any other input
+#   pasted                   the bundle_resource input recorded in the acquisition
+#                            result's input_json, never any other input
 # and nothing else on the request row (URL, headers, request body) is read at all.
 #
 # Before anything is stored the body is parsed, must be a Bundle of type document whose

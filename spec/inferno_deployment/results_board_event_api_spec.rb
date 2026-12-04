@@ -246,6 +246,32 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       expect(every_board_row.to_s).not_to include('Wrong input marker')
     end
 
+    it 'scores and shares the pasted Bundle the run validated, not a later bundle_resource value' do
+      token = registered
+      session = event_session(path: 'pasted', body: JSON.generate(test_document(sections: 1, marker: 'Validated marker')))
+      before = body(submit(session, token))['attempt']
+      # Core saves inputs to session_data before a run executes: a run started with a new
+      # Bundle and cancelled while queued leaves session_data holding a Bundle nothing validated.
+      Inferno::Repositories::SessionData.new.save(test_session_id: session.id, name: 'bundle_resource', type: 'textarea',
+                                                  value: JSON.generate(test_document(sections: 9, marker: 'Unvalidated marker')))
+      after = body(submit(session, token, share: true, synthetic: true))
+      expect(after['attempt']['score']).to eq(before['score'])
+      expect(after['attempt']['breakdown']['sections']['count']).to eq(1)
+      expect(RB::Store.new.documents.first[:content_json]).to include('Validated marker')
+      expect(every_board_row.to_s).not_to include('Unvalidated marker')
+      expect(every_board_row.to_s).not_to include(BOARD_SECRET)
+    end
+
+    it 'does not count a validation pass from a different run than the document' do
+      token = registered
+      session = event_session
+      validation = Inferno::Repositories::Results::Model.where(test_session_id: session.id)
+                                                        .all.find { |row| row.test_id.end_with?('bundle_validation_bundle_valid') && row.test_id.include?('generate') }
+      other_run = Inferno::Repositories::TestRuns.new.create(test_session_id: session.id, test_suite_id: 'au_ps_v100', status: 'done')
+      validation.update(test_run_id: other_run.id)
+      expect(body(submit(session, token))['attempt']).to include('state' => 'not_validated', 'score' => 0)
+    end
+
     it 'passes the document through the #248 redactor when the image carries it' do
       token = registered
       session = event_session

@@ -309,8 +309,10 @@ an event with `interop: true`, submits with `shareDocument: true` and `synthetic
 true` (the first without the second is refused). The body comes from exactly one place: the
 `response_body` of the request the path's acquisition test recorded for its current result
 (for `$summary`, the request named `summary_operation`), or for a pasted bundle the
-`bundle_resource` input. No other request or input, and nothing else on the request row
-(URL, headers, request body), is read. The body is parsed, must be a `Bundle` of type
+`bundle_resource` input recorded in that acquisition result's own `input_json` (the value
+the run loaded and validated; never `session_data`, which core writes before a run starts
+and which can hold a Bundle no run validated). No other request or input, and nothing
+else on the request row (headers, request body), is read. The body is parsed, must be a `Bundle` of type
 `document` starting with a Composition, is passed through
 `InfernoPlatformTemplate::SessionRedaction.for_session(session_id).redact` when the image
 has it (#248), must be at most 2 MB re-serialised, and is stored as that re-serialised JSON.

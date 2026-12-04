@@ -60,8 +60,9 @@ module ResultsBoardEventSupport
 
   # An AU PS session that ran one path. Every test in the path passes unless overridden in
   # outcomes (last id segment => result). The acquisition test records a request whose
-  # response_body is `body` (generated, retrieved), or the bundle_resource input holds it
-  # (pasted). Secrets go into inputs, messages, request URL, headers and request body.
+  # response_body is `body` (generated, retrieved), or ran with it as its bundle_resource
+  # input (pasted: in that result's input_json, and in session_data as core saves it).
+  # Secrets go into inputs, messages, request URL, headers and request body.
   def event_session(path: 'generated', body: JSON.generate(test_document), suite_id: 'au_ps_v100', outcomes: {},
                     messages: {}, secret: BOARD_SECRET, extra_request_body: nil)
     suite = ps_suite(suite_id)
@@ -79,11 +80,13 @@ module ResultsBoardEventSupport
         requests << event_request(session, body, secret, name: path == 'generated' ? 'summary_operation' : nil)
       end
       requests << event_request(session, extra_request_body, secret, name: 'other') if extra_request_body && name.match?(acquisition)
+      inputs = [{ name: 'url', value: "https://ehr.example/#{secret}" }]
+      inputs << { name: 'bundle_resource', value: body, type: 'textarea' } if path == 'pasted' && name.match?(acquisition)
       Inferno::Repositories::Results.new.create(
         test_session_id: session.id, test_run_id: run.id, test_id: row[:test].id,
         result: outcomes.fetch(name, 'pass'),
         result_message: messages.fetch(name, "Result message with #{secret}"),
-        input_json: JSON.generate([{ name: 'url', value: "https://ehr.example/#{secret}" }]),
+        input_json: JSON.generate(inputs),
         output_json: JSON.generate([{ name: 'ids', value: secret }]),
         messages: [{ type: 'info', message: "Detail #{secret}" }] + Array(messages["#{name}:messages"]),
         requests: requests

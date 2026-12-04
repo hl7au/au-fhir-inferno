@@ -10,9 +10,13 @@
 #               classify the failure. Neither is stored or returned.
 #   requests    response_body only, only of the request the path's acquisition test
 #               recorded. Never the URL, headers, request body or any other request.
-#   session_data  the bundle_resource input only, for the pasted path. No other input.
+#   input_json  of the pasted path's acquisition result only (the test that loaded the
+#               Bundle the run then validated), and from it the bundle_resource input
+#               only. Never session_data: core saves inputs there before a run starts, so
+#               it can hold a Bundle no run validated.
 # The document is parsed in memory to count sections; only counts and IG section codes are
 # stored, unless the team also opted in to share it (EventDocument).
+require 'json'
 require 'set'
 
 module InfernoPlatformTemplate
@@ -71,6 +75,9 @@ module InfernoPlatformTemplate
 
       Evidence = Struct.new(:summary, :suite, :facts, keyword_init: true)
 
+      # The pasted path's input, as the kit names it (CommonInputsModule).
+      PASTED_INPUT = 'bundle_resource'.freeze
+
       def self.infrastructure?(text)
         text.is_a?(String) && INFRASTRUCTURE.any? { |pattern| pattern.match?(text) }
       end
@@ -100,12 +107,12 @@ module InfernoPlatformTemplate
 
       private
 
-      # database test id => { id:, result: } for the current result of each test.
+      # database test id => { id:, test_run_id:, result: } for the current result of each test.
       def current_results(session_id)
         Inferno::Repositories::Results::Model
           .where(test_session_id: session_id)
           .exclude(test_id: nil)
-          .select(:id, :test_id, :result, :updated_at)
+          .select(:id, :test_run_id, :test_id, :result, :updated_at)
           .order(:updated_at)
           .naked
           .each_with_object({}) { |row, latest| latest[row[:test_id].to_s] = row }
@@ -126,10 +133,22 @@ module InfernoPlatformTemplate
 
         acquisition = tests.find { |row| EventScoring.last_segment(row[:test]).match?(path[:acquisition]) }
         acquisition_result = acquisition && result_for.call(acquisition[:test])
-        document, source = locate_document(session_id, path, acquisition_result)
+        validation = tests.find { |row| EventScoring.validation_test?(row[:test]) }
+        validation_result = validation && result_for.call(validation[:test])
+        document, source = locate_document(path, acquisition_result)
 
         EventScoring.path_facts(suite, path, outcomes: outcomes, warned: warned(ms_results), infra: infra(broken),
-                                             document: document, document_source: source)
+                                             document: document, document_source: source,
+                                             same_run: same_run?(acquisition_result, validation_result))
+      end
+
+      # The kit carries the Bundle from the acquisition test to the validation test in
+      # scratch, which lasts one run, so a validation pass only speaks for the document the
+      # same run obtained.
+      def same_run?(acquisition_result, validation_result)
+        return true if acquisition_result.nil? || validation_result.nil?
+
+        acquisition_result[:test_run_id] == validation_result[:test_run_id]
       end
 
       # Test ids whose must-support run recorded a warning or error message. Type only.
@@ -159,15 +178,25 @@ module InfernoPlatformTemplate
 
       # [parsed Bundle or nil, source]. source is server_read when the Bundle instance group
       # read its Bundle from the server by ID (scored as retrieved), else nil.
-      def locate_document(session_id, path, acquisition_result)
+      def locate_document(path, acquisition_result)
         return [nil, nil] unless acquisition_result && acquisition_result[:result] == 'pass'
 
         body = acquisition_response_body(acquisition_result[:id], path)
         return [EventDocument.parse_for_scoring(body), path[:key] == 'pasted' ? 'server_read' : nil] if body
         return [nil, nil] unless path[:key] == 'pasted'
 
-        pasted = Inferno::Repositories::SessionData.new.load(test_session_id: session_id, name: 'bundle_resource')
-        [EventDocument.parse_for_scoring(pasted), nil]
+        [EventDocument.parse_for_scoring(pasted_input(acquisition_result[:id])), nil]
+      end
+
+      # The bundle_resource value the pasted path's acquisition test ran with, from that
+      # result's own input_json (core records every input a test ran with there). Only this
+      # one column of this one row is read, and only this one input is kept from it.
+      def pasted_input(result_id)
+        inputs = JSON.parse(Inferno::Repositories::Results::Model.where(id: result_id).get(:input_json).to_s)
+        input = inputs.find { |item| item.is_a?(Hash) && item['name'] == PASTED_INPUT } if inputs.is_a?(Array)
+        input && input['value'].is_a?(String) ? input['value'] : nil
+      rescue JSON::ParserError
+        nil
       end
 
       # The response body of the request the acquisition test recorded for this result:
