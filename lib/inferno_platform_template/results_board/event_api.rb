@@ -324,7 +324,7 @@ module InfernoPlatformTemplate
         return [nil, 'The interop exchange is off for this event.'] unless event.interop
 
         fact = result['scoredFacts']
-        [EventDocument.prepare_for_share(fact&.document, session_id), nil]
+        [EventDocument.prepare_for_share(fact&.document, session_id, origin: fact&.endpoint_origin), nil]
       rescue EventDocument::Refused => e
         [nil, e.message]
       end

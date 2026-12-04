@@ -315,12 +315,22 @@ and which can hold a Bundle no run validated). No other request or input, and no
 else on the request row (headers, request body), is read. The body is parsed, must be a `Bundle` of type
 `document` starting with a Composition, is passed through
 `InfernoPlatformTemplate::SessionRedaction.for_session(session_id).redact` when the image
-has it (#248), must be at most 2 MB re-serialised, and is stored as that re-serialised JSON.
-A document that cannot be shared leaves the attempt scored and says why. A team has one
-current shared document; a new share supersedes the old one, whose reports stay.
+has it (#248), is scrubbed (below), must be at most 2 MB re-serialised, and is stored as
+that re-serialised JSON. A document that cannot be shared leaves the attempt scored and
+says why. A team has one current shared document; a new share supersedes the old one,
+whose reports stay.
 
-The document is shared as the team's system produced it, so any server base URL in its
-`fullUrl` values goes with it; the submit page says so before the team opts in.
+The scrub removes where the document came from. `Bundle.link`, `Bundle.signature` and
+every `meta.source` (at any depth) are dropped. Each absolute `http(s)` `fullUrl` becomes a
+`urn:uuid:` (one random UUID per distinct `fullUrl`), and every `reference` that pointed at
+it, absolute or relative `Type/id`, is rewritten to match, so the document still resolves
+inside itself and scores the same sections. Then the share is refused, with the reason,
+when any string left in the document (a versioned or outside reference, an attachment URL,
+an identifier system, the narrative) contains the tested server's host, or looks like a
+credential (`access_token=`, `Bearer` and a token, `client_secret`). The host comes from the
+acquisition request's URL, reduced to its origin in memory and never stored; a pasted Bundle
+has no tested server, so only the `fullUrl` rewrite and the credential check apply to it.
+The submit page says all of this before the team opts in.
 
 Notes are plain text, at most 1000 characters, with control and format characters removed
 and no web address or session link. Screenshots are base64 PNG or JPEG (a `data:` URL is

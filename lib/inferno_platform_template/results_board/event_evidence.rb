@@ -8,8 +8,10 @@
 #   messages    type only, for the kit's must-support tests (a warning means an element
 #               was missing). message text only for failed or errored required tests, to
 #               classify the failure. Neither is stored or returned.
-#   requests    response_body only, only of the request the path's acquisition test
-#               recorded. Never the URL, headers, request body or any other request.
+#   requests    response_body and url only, only of the request the path's acquisition
+#               test recorded. The url is reduced in memory to its origin for
+#               EventDocument's leak check and never stored. Never the headers, request
+#               body or any other request.
 #   input_json  of the pasted path's acquisition result only (the test that loaded the
 #               Bundle the run then validated), and from it the bundle_resource input
 #               only. Never session_data: core saves inputs there before a run starts, so
@@ -135,11 +137,12 @@ module InfernoPlatformTemplate
         acquisition_result = acquisition && result_for.call(acquisition[:test])
         validation = tests.find { |row| EventScoring.validation_test?(row[:test]) }
         validation_result = validation && result_for.call(validation[:test])
-        document, source = locate_document(path, acquisition_result)
+        document, source, origin = locate_document(path, acquisition_result)
 
         EventScoring.path_facts(suite, path, outcomes: outcomes, warned: warned(ms_results), infra: infra(broken),
                                              document: document, document_source: source,
-                                             same_run: same_run?(acquisition_result, validation_result))
+                                             same_run: same_run?(acquisition_result, validation_result),
+                                             endpoint_origin: origin)
       end
 
       # The kit carries the Bundle from the acquisition test to the validation test in
@@ -176,16 +179,21 @@ module InfernoPlatformTemplate
         found
       end
 
-      # [parsed Bundle or nil, source]. source is server_read when the Bundle instance group
-      # read its Bundle from the server by ID (scored as retrieved), else nil.
+      # [parsed Bundle or nil, source, origin]. source is server_read when the Bundle
+      # instance group read its Bundle from the server by ID (scored as retrieved), else nil.
+      # origin is the tested server's scheme://host[:port], or nil for a pasted Bundle.
       def locate_document(path, acquisition_result)
-        return [nil, nil] unless acquisition_result && acquisition_result[:result] == 'pass'
+        return [nil, nil, nil] unless acquisition_result && acquisition_result[:result] == 'pass'
 
-        body = acquisition_response_body(acquisition_result[:id], path)
-        return [EventDocument.parse_for_scoring(body), path[:key] == 'pasted' ? 'server_read' : nil] if body
-        return [nil, nil] unless path[:key] == 'pasted'
+        request = acquisition_request(acquisition_result[:id], path)
+        if request
+          source = path[:key] == 'pasted' ? 'server_read' : nil
+          return [EventDocument.parse_for_scoring(request[:response_body]), source,
+                  EventDocument.origin_of(request[:url])]
+        end
+        return [nil, nil, nil] unless path[:key] == 'pasted'
 
-        [EventDocument.parse_for_scoring(pasted_input(acquisition_result[:id])), nil]
+        [EventDocument.parse_for_scoring(pasted_input(acquisition_result[:id])), nil, nil]
       end
 
       # The bundle_resource value the pasted path's acquisition test ran with, from that
@@ -199,15 +207,15 @@ module InfernoPlatformTemplate
         nil
       end
 
-      # The response body of the request the acquisition test recorded for this result:
-      # requests.result_id is the result the request was made in. For $summary the kit names
-      # its request summary_operation; the retrieve and read-by-ID tests make one request.
-      def acquisition_response_body(result_id, path)
+      # { url:, response_body: } of the request the acquisition test recorded for this
+      # result: requests.result_id is the result the request was made in. For $summary the
+      # kit names its request summary_operation; the retrieve and read-by-ID tests make one.
+      def acquisition_request(result_id, path)
         requests = Inferno::Repositories::Requests::Model
           .where(result_id: result_id).exclude(response_body: nil)
-          .select(:index, :name, :response_body).order(:index).naked.all
+          .select(:index, :name, :url, :response_body).order(:index).naked.all
         requests = requests.select { |row| row[:name].to_s == 'summary_operation' } if path[:key] == 'generated'
-        requests.last&.fetch(:response_body)
+        requests.last&.slice(:url, :response_body)
       end
     end
   end

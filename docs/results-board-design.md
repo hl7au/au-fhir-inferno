@@ -159,9 +159,12 @@ data only. That is the single place FHIR content leaves a session, and it is why
 exchange is event-only, registration-gated and moderated. The copy takes only the body
 the kit's own acquisition request recorded (or the pasted bundle input), refuses anything
 that is not a document Bundle, and is passed through the #248 redactor when the image
-carries it. Reading a shared document needs a team token. One thing it does not hide:
-`fullUrl` values keep the server base URL the document was produced with, and the submit
-page says so before the team opts in.
+carries it. Reading a shared document needs a team token. The copy also drops where the
+document came from: `Bundle.link`, `Bundle.signature` and every `meta.source` are removed,
+each absolute `fullUrl` becomes a `urn:uuid` with the references to it rewritten so the
+document still resolves inside itself, and a document that still names the tested server
+anywhere, or carries a credential shape, is not shared (the attempt still scores). The
+submit page says all of this before the team opts in.
 
 ## Identity and verification
 

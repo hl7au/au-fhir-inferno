@@ -26,10 +26,14 @@ title: Submit to an event
         <span>Share this session's document with the other teams in this event.</span></label>
       <label class="board-choice"><input id="submit-synthetic" type="checkbox">
         <span>The document contains synthetic data only.</span></label>
-      <p class="board-hint">Sharing copies the document the kit validated, exactly as your system produced it, into
-        the exchange: other registered teams can download it, and their reports on it are public on the event pages.
-        Server addresses inside the document (for example in fullUrl) are copied with it. Nothing else from the
-        session is copied. Leave this unticked to score without sharing.</p>
+      <p class="board-hint">Sharing copies the document the kit validated into the exchange: other registered teams
+        can download it, and their reports on it are public on the event pages. Before it is stored, Bundle.link,
+        Bundle.signature and every meta.source are removed, and each fullUrl on your server becomes a urn:uuid with
+        the references to it rewritten. If your server's address still appears anywhere else in the document (for
+        example a versioned reference, an attachment URL or the narrative), or something in it looks like a credential
+        (an access_token parameter, a Bearer token or a client_secret), the document is not shared and the result says
+        why; your attempt is scored either way. Nothing else from the session is copied. Leave this unticked to score
+        without sharing.</p>
       <div class="board-actions"><button class="btn btn-attention" type="submit">Submit and score</button></div>
       <p id="submit-status" role="status" aria-live="polite"></p>
     </form>

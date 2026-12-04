@@ -272,6 +272,56 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       expect(body(submit(session, token))['attempt']).to include('state' => 'not_validated', 'score' => 0)
     end
 
+    it 'drops Bundle.link, signature and meta.source and rewrites server fullUrls so the copy still resolves' do
+      token = registered
+      original = hosted_document(sections: 6).merge('signature' => { 'data' => 'c2lnbmF0dXJl' })
+      result = body(submit(event_session(path: 'retrieved', body: JSON.generate(original)), token, share: true, synthetic: true))
+      expect(result['document']).to include('shared' => true)
+      stored = RB::Store.new.documents.first[:content_json]
+      expect(stored).not_to include('ehr.example')
+      expect(stored).not_to include(BOARD_SECRET)
+      copy = JSON.parse(stored)
+      expect(copy.keys).not_to include('link', 'signature')
+      expect(all_keys(copy)).not_to include('source')
+      expect(copy['meta']).to eq('lastUpdated' => '2026-12-01T00:00:00Z')
+      expect(copy['entry'].map { |entry| entry['fullUrl'] }).to all(match(/\Aurn:uuid:\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/))
+      full_urls = copy['entry'].map { |entry| entry['fullUrl'] }
+      composition = copy['entry'][0]['resource']
+      expect(full_urls).to include(composition['subject']['reference'])
+      expect(composition['section'].flat_map { |section| section['entry'].map { |entry| entry['reference'] } })
+        .to all(satisfy { |reference| full_urls.include?(reference) })
+      expect(RB::EventScoring.populated_section_keys(copy)).to match_array(RB::EventScoring.populated_section_keys(original))
+      expect(result['attempt']['breakdown']['sections']['count']).to eq(6)
+    end
+
+    it 'gives one fullUrl the same urn everywhere it appears' do
+      document = hosted_document(sections: 2)
+      document['entry'] << document['entry'][2].merge('resource' => { 'resourceType' => 'Basic', 'id' => 'b1' })
+      copy = JSON.parse(RB::EventDocument.prepare_for_share(document, nil, origin: 'https://ehr.example',
+                                                                          apply_redactor: false))
+      expect(copy['entry'][2]['fullUrl']).to eq(copy['entry'][4]['fullUrl'])
+      expect(copy['entry'][2]['fullUrl']).not_to eq(copy['entry'][3]['fullUrl'])
+    end
+
+    it 'refuses to share a document that still names the tested server or carries a credential, and still scores' do
+      token = registered
+      named = hosted_document
+      named['entry'][1]['resource']['photo'] = [{ 'url' => 'https://EHR.example:8443/files/photo.png' }]
+      credential = test_document
+      credential['entry'][1]['resource']['text'] = { 'status' => 'generated',
+                                                     'div' => '<div>Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123</div>' }
+      secret = test_document.merge('identifier' => { 'system' => 'urn:example', 'value' => 'client_secret=xyz' })
+      [[named, 'retrieved', /still names the tested server/], [credential, 'generated', /shaped like a credential/],
+       [secret, 'pasted', /shaped like a credential/]].each do |document, path, message|
+        response = body(submit(event_session(path: path, body: JSON.generate(document)), token, share: true, synthetic: true))
+        expect(response['attempt']).to include('state' => 'scored')
+        expect(response['document']).to include('shared' => false, 'note' => a_string_matching(message))
+      end
+      expect(RB::Store.new.documents.count).to eq(0)
+      expect(every_board_row.to_s).not_to include('ehr.example')
+      expect(RB::Store.new.attempts.count).to eq(3)
+    end
+
     it 'passes the document through the #248 redactor when the image carries it' do
       token = registered
       session = event_session
@@ -293,7 +343,7 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
     it 'never stores or serves session data or the session ID' do
       token = registered
       other = registered('Team Other (synthetic)')
-      session = event_session(path: 'retrieved')
+      session = event_session(path: 'retrieved', body: JSON.generate(hosted_document))
       expect(Inferno::Repositories::Requests::Model.where(test_session_id: session.id).all.map(&:values).to_s)
         .to include(BOARD_SECRET)
 
@@ -313,6 +363,8 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
         event_get(app, "#{base}/team", token: token), event_get(app, "/board/fhir/Bundle/#{document_id}", token: other)
       ]
       expect(responses.map(&:status).uniq).to eq([201, 200]).or eq([200, 201])
+      expect(body(submitted)['document']).to include('shared' => true)
+      expect(RB::Store.new.documents.first[:content_json]).to include('urn:uuid:')
       stored = every_board_row.map { |row| row.except(:screenshot) }
       everything = (responses.map(&:body) + responses.map { |response| response.headers.to_a.to_s } + [stored.to_s]).join("\n")
       expect(everything).not_to include(BOARD_SECRET)

@@ -50,6 +50,27 @@ module ResultsBoardEventSupport
     }.merge(extra)
   end
 
+  TESTED_BASE = 'https://ehr.example/fhir'.freeze
+
+  # test_document as a server returns it: every fullUrl on the tested host, section entries
+  # referenced in absolute and relative form, a Bundle.link carrying a token in its query,
+  # and meta.source on the Bundle and on every resource.
+  def hosted_document(sections: 3)
+    doc = test_document(sections: sections)
+    doc['link'] = [{ 'relation' => 'self', 'url' => "#{TESTED_BASE}/Bundle/doc1?access_token=#{BOARD_SECRET}" }]
+    doc['meta'] = { 'source' => "#{TESTED_BASE}/#{BOARD_SECRET}", 'lastUpdated' => '2026-12-01T00:00:00Z' }
+    doc['entry'].each do |entry|
+      resource = entry['resource']
+      entry['fullUrl'] = "#{TESTED_BASE}/#{resource['resourceType']}/#{resource['id']}"
+      resource['meta'] = { 'source' => "#{TESTED_BASE}/source/#{BOARD_SECRET}" }
+    end
+    doc['entry'][0]['resource']['section'].each_with_index do |section, index|
+      id = "b#{index + 1}"
+      section['entry'] = [{ 'reference' => index.even? ? "#{TESTED_BASE}/Basic/#{id}" : "Basic/#{id}" }]
+    end
+    doc
+  end
+
   def ps_suite(id = 'au_ps_v100')
     Inferno::Repositories::TestSuites.new.find(id)
   end

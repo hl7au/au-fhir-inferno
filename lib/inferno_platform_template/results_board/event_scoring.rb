@@ -96,8 +96,11 @@ module InfernoPlatformTemplate
       # Facts for one path. outcomes, warned and infra are keyed by test id. validated: the
       # validation test passed in the same run that obtained the document. unchecked: ids of
       # required tests omitted or skipped outside OMIT_ALLOWED.
+      # endpoint_origin: the tested server's origin, in memory for EventDocument's leak check;
+      # never stored or returned.
       PathFacts = Struct.new(:key, :group_id, :ran, :complete, :failed, :errored, :infra, :validated, :unchecked,
-                             :ms_total, :ms_with_data, :counts, :document, :document_source, keyword_init: true) do
+                             :ms_total, :ms_with_data, :counts, :document, :document_source, :endpoint_origin,
+                             keyword_init: true) do
         def passed_gate?
           ran && complete && failed.empty? && errored.empty? && checked?
         end
@@ -159,7 +162,7 @@ module InfernoPlatformTemplate
       # same_run: the validation test's result is from the run that obtained the document
       # (scratch, which carries the Bundle between tests, lasts one run).
       def path_facts(suite, path, outcomes:, warned: Set.new, infra: Set.new, document: nil, document_source: nil,
-                     same_run: true)
+                     same_run: true, endpoint_origin: nil)
         tests = path_tests(suite, path)
         acquisition = tests.find { |row| last_segment(row[:test]).match?(path[:acquisition]) }
         outcome = ->(row) { outcomes.fetch(row[:test].id.to_s, 'not_run') }
@@ -185,7 +188,7 @@ module InfernoPlatformTemplate
           ms_total: ms.size,
           ms_with_data: ms.count { |row| outcome.call(row) == 'pass' && !warned.include?(row[:test].id.to_s) },
           counts: SummaryBuilder::OUTCOMES.to_h { |name| [name, required.count { |row| outcome.call(row) == name }] },
-          document: document, document_source: document_source
+          document: document, document_source: document_source, endpoint_origin: endpoint_origin
         )
       end
 
