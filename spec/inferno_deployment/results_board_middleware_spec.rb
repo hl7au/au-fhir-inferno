@@ -187,6 +187,25 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::Middleware, :results_board
       expect(RB::Store.new.entries.count).to eq(2)
     end
 
+    it 'gives a name pair to its first publisher: a new publisher under it gets 409, the owner publishes with its token' do
+      first = body(publish)
+      again = publish(publisher: declaration(organisation: ' synthetic  VENDOR test', product: 'TEST EMR (DEMO)'))
+      expect(again.status).to eq(409)
+      expect(body(again)['error']).to match(/already on the board.*publisher reference and management token/)
+      expect(RB::Store.new.publishers.count).to eq(1)
+      owner = publish(publisherSlug: first['publisherSlug'], managementToken: first['managementToken'], publisher: nil)
+      expect(owner.status).to eq(201)
+      board = body(board_get(middleware, '/board/api/boards/au_core_v200'))
+      expect(board['entries'].map { |entry| entry['publisher']['organisation'] }).to eq(['Synthetic Vendor Test'])
+    end
+
+    it 'holds the name pair in the database when the application check is bypassed' do
+      publish
+      store = RB::Store.new
+      row = store.publishers.first.except(:id).merge(slug: 'another-slug', token_digest: 'x' * 64)
+      expect { store.publishers.insert(row) }.to raise_error(Sequel::UniqueConstraintViolation)
+    end
+
     it 'keeps one live entry per publisher and suite even without the application check' do
       first = body(publish)
       publisher_id = RB::Store.new.publishers.first[:id]
@@ -293,7 +312,8 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::Middleware, :results_board
       expect(body(board_get(middleware, "/board/fhir/TestReport/#{body(publish(sessionId: all_pass.id))['id']}"))['result'])
         .to eq('pass')
       one_fail = board_session(outcomes: { board_tests.first => 'fail' })
-      expect(body(board_get(middleware, "/board/fhir/TestReport/#{body(publish(sessionId: one_fail.id))['id']}"))['result'])
+      failing = publish(sessionId: one_fail.id, publisher: declaration(organisation: 'Synthetic Vendor Failing'))
+      expect(body(board_get(middleware, "/board/fhir/TestReport/#{body(failing)['id']}"))['result'])
         .to eq('fail')
     end
 

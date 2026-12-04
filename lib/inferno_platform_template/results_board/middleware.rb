@@ -208,6 +208,8 @@ module InfernoPlatformTemplate
         json(422, error: e.message)
       rescue Store::Forbidden => e
         json(403, error: e.message)
+      rescue Store::NameTaken => e
+        json(409, error: e.message)
       rescue RedisClient::Error
         json(503, error: UNAVAILABLE)
       rescue Sequel::UniqueConstraintViolation

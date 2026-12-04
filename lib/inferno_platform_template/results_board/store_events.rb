@@ -12,6 +12,9 @@ module InfernoPlatformTemplate
       class Closed < StandardError; end
 
       REPORT_OUTCOMES = %w[loaded loaded_with_issues failed_to_load].freeze
+      TEAM_NAME_TAKEN = 'A team with these organisation and product names is already registered in this event. If it ' \
+                        'is yours, use the team token you were given at registration; otherwise choose different ' \
+                        'names.'.freeze
 
       def event_states = db[Schema::EVENT_STATES]
       def teams = db[Schema::TEAMS]
@@ -30,7 +33,8 @@ module InfernoPlatformTemplate
       def create_team(event_id:, organisation:, product:, listed:, synthetic: false, token: self.class.new_token,
                       registered_at: @clock.call)
         db.transaction do
-          publisher, = create_publisher(organisation: organisation, product: product, synthetic: synthetic, token: token)
+          publisher, = create_publisher(organisation: organisation, product: product, synthetic: synthetic, token: token,
+                                        name_scope: "event:#{event_id}", taken_message: TEAM_NAME_TAKEN)
           id = teams.insert(public_id: self.class.public_id, event_id: event_id, publisher_id: publisher[:id],
                             token_digest: self.class.token_digest(token), listed: listed,
                             registered_at: local(registered_at))

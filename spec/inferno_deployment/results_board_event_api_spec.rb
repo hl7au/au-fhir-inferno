@@ -60,6 +60,16 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       expect(response.status).to eq(403)
     end
 
+    it 'gives a team name to the first team that registers it in an event, compared folded' do
+      expect(register_team(app, organisation: 'Team Owner (synthetic)')['status']).to eq(201)
+      taken = register_team(app, organisation: "  team   OWNER (Synthetic) ")
+      expect(taken['status']).to eq(409)
+      expect(taken['error']).to match(/already registered in this event/)
+      expect(register_team(app, organisation: 'Team Owner (synthetic)', product: 'Other Viewer (demo)')['status']).to eq(201)
+      other = event_middleware(event_config(id: 'other-event'))
+      expect(register_team(other, 'other-event', organisation: 'Team Owner (synthetic)')['status']).to eq(201)
+    end
+
     it 'lets a team change its listing with its token' do
       token = registered
       response = event_post(app, "#{base}/team", { listed: false }, token: token)
@@ -127,11 +137,11 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       later = event_middleware(event, clock: -> { event.ends_at + 1 })
       expect(submit(session, token, target: later).status).to eq(409)
       upcoming = event_config(starts_at: (Time.now + 3600).iso8601)
-      expect(submit(session, register_team(event_middleware(upcoming))['teamToken'], target: event_middleware(upcoming)).status)
-        .to eq(409)
+      upcoming_token = register_team(event_middleware(upcoming), organisation: 'Team Early (synthetic)')['teamToken']
+      expect(submit(session, upcoming_token, target: event_middleware(upcoming)).status).to eq(409)
       practice = practice_event
       practice_app = event_middleware(practice)
-      practice_token = register_team(practice_app)['teamToken']
+      practice_token = register_team(practice_app, organisation: 'Team Practice (synthetic)')['teamToken']
       response = submit(session, practice_token, target: practice_app)
       expect(response.status).to eq(201)
       expect(body(response)['attempt']['practice']).to be(true)

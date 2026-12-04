@@ -49,6 +49,8 @@ module InfernoPlatformTemplate
             create_documents(db)
             create_reports(db)
           end
+          # Later steps: each checks whether it has run, and runs in its own transaction.
+          db.transaction { add_publisher_name_keys(db) }
         rescue Sequel::DatabaseError
           # Another pod won the create race between the existence check and the create.
           # A second pass sees the tables and does nothing.
@@ -119,6 +121,33 @@ module InfernoPlatformTemplate
           index [:publisher_id, :suite_id], unique: true, where: { status: 'published' },
                                             name: :board_entries_one_live
         end
+      end
+
+      def column?(db, table, column)
+        db.schema(table, reload: true).any? { |name, _| name == column }
+      end
+
+      # board_publishers.name_key: "<scope>|<organisation>|<product>", folded by
+      # Declaration.name_key, with a unique index, so a name pair belongs to the first
+      # publisher that used it even when two publishes race. scope is "board" for the
+      # standing boards and "event:<id>" for a team. Existing rows are backfilled oldest
+      # first; a later duplicate keeps a null key (it still works by slug and token, but
+      # its names belong to the first).
+      def add_publisher_name_keys(db)
+        return if column?(db, PUBLISHERS, :name_key)
+
+        db.alter_table(PUBLISHERS) { add_column :name_key, String, size: 300 }
+        events = db[TEAMS].select_hash(:publisher_id, :event_id)
+        taken = {}
+        db[PUBLISHERS].select(:id, :organisation, :product).order(:id).all.each do |row|
+          scope = events.key?(row[:id]) ? "event:#{events[row[:id]]}" : 'board'
+          key = Declaration.name_key(scope, row[:organisation], row[:product])
+          next if taken[key]
+
+          taken[key] = true
+          db[PUBLISHERS].where(id: row[:id]).update(name_key: key)
+        end
+        db.alter_table(PUBLISHERS) { add_index :name_key, unique: true, name: :board_publishers_name_key }
       end
 
       # One row per event id seen: the practice reset marker. last_reset_epoch is Unix

@@ -63,6 +63,18 @@ decision. Its interim answer is "the session exists", which is no weaker than In
 own API today. It is to be replaced by the session ownership contract from
 hl7au/au-fhir-inferno#248.
 
+### One owner per name
+
+An organisation and product name pair, compared after NFKC normalisation, case folding and
+whitespace collapsing, belongs to the first publisher that used it
+(`board_publishers.name_key`, unique, so it holds when two publishes race). A new publisher
+under a taken pair gets 409 saying the names are taken and that their owner publishes with
+the publisher reference and management token. Event team names work the same way within
+one event. This stops duplicate names on a board; it does not stop someone taking a name
+first, which is what verification (below) is for. Rows created before the key existed are
+backfilled at boot, oldest first; a later duplicate keeps no key and still publishes by its
+slug and token.
+
 ## Limits and kill switch
 
 Publishes: 10 per source (IPv4 address or IPv6 /64) per hour, then 100 per hour and 300

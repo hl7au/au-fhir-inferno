@@ -13,6 +13,13 @@ module InfernoPlatformTemplate
     class Store
       class Forbidden < StandardError; end
       class NotFound < StandardError; end
+      # The organisation and product pair already belongs to another publisher.
+      class NameTaken < StandardError; end
+
+      BOARD_SCOPE = 'board'.freeze
+      NAME_TAKEN = 'These organisation and product names are already on the board under another publisher. If ' \
+                   'they are yours, publish as that publisher with its publisher reference and management token; ' \
+                   'otherwise choose different names.'.freeze
 
       STATUSES = %w[published superseded withdrawn].freeze
 
@@ -47,15 +54,31 @@ module InfernoPlatformTemplate
       end
 
       # Creates a publisher. Returns [publisher_row, token]; the token is shown once.
+      # name_scope: BOARD_SCOPE, or "event:<id>" for a team. Raises NameTaken (with
+      # taken_message) when the folded name pair already has a publisher in that scope; the
+      # unique index on name_key makes this hold when two creates race.
       def create_publisher(organisation:, product:, product_version: nil, verification_level: 'self_declared',
-                           synthetic: false, slug: nil, token: self.class.new_token)
+                           synthetic: false, slug: nil, token: self.class.new_token, name_scope: BOARD_SCOPE,
+                           taken_message: NAME_TAKEN)
         now = local(@clock.call)
-        id = publishers.insert(
-          slug: slug || unique_slug(organisation, product),
-          organisation: organisation, product: product, product_version: product_version,
-          verification_level: verification_level, token_digest: self.class.token_digest(token),
-          synthetic: synthetic, created_at: now, updated_at: now
-        )
+        key = Declaration.name_key(name_scope, organisation, product)
+        raise NameTaken, taken_message unless publishers.where(name_key: key).empty?
+
+        id = begin
+          # A savepoint, so a lost race leaves a surrounding Postgres transaction usable.
+          db.transaction(savepoint: true) do
+            publishers.insert(
+              slug: slug || unique_slug(organisation, product), name_key: key,
+              organisation: organisation, product: product, product_version: product_version,
+              verification_level: verification_level, token_digest: self.class.token_digest(token),
+              synthetic: synthetic, created_at: now, updated_at: now
+            )
+          end
+        rescue Sequel::UniqueConstraintViolation
+          raise NameTaken, taken_message unless publishers.where(name_key: key).empty?
+
+          raise
+        end
         [publishers.where(id: id).first, token]
       end
 

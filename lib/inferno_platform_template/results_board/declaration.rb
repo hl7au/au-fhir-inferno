@@ -94,6 +94,13 @@ module InfernoPlatformTemplate
         text
       end
 
+      # The folded form two names are compared in: NFKC, case-folded, whitespace collapsed.
+      # Stored as board_publishers.name_key, unique, so one name pair has one owner per scope.
+      def name_key(scope, organisation, product)
+        fold = ->(text) { text.to_s.unicode_normalize(:nfkc).downcase(:fold).gsub(/\s+/, ' ').strip }
+        "#{scope}|#{fold.call(organisation)}|#{fold.call(product)}"
+      end
+
       def refuse_references!(text, session_id, label)
         raise Invalid, "Remove the session link from the #{label}." if text.match?(FeedbackIntake::SESSION_URL)
         raise Invalid, "Remove the session ID from the #{label}." if session_id && text.include?(session_id)

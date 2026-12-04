@@ -15,6 +15,36 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard, :results_board do
     end
   end
 
+  describe 'schema upgrade' do
+    # A database created before the later Schema steps: the original create_ methods only.
+    let(:old) do
+      Sequel.sqlite.tap do |database|
+        %i[create_publishers create_entries create_event_states create_teams create_attempts create_documents
+           create_reports].each { |step| RB::Schema.send(step, database) }
+      end
+    end
+    let(:now) { Time.now }
+
+    def old_publisher(slug, organisation: 'Vendor', product: 'EMR')
+      old[:board_publishers].insert(slug: slug, organisation: organisation, product: product,
+                                    verification_level: 'self_declared', token_digest: 'a' * 64, synthetic: false,
+                                    created_at: now, updated_at: now)
+    end
+
+    it 'backfills name keys oldest first, leaving a later duplicate without one, and runs once' do
+      first = old_publisher('first')
+      second = old_publisher('second', organisation: ' VENDOR ')
+      team_publisher = old_publisher('team', organisation: 'Vendor')
+      old[:board_teams].insert(public_id: 'T' * 22, event_id: 'some-event', publisher_id: team_publisher,
+                               token_digest: 'b' * 64, listed: true, registered_at: now)
+      2.times { RB::Schema.ensure!(old) }
+      keys = old[:board_publishers].to_hash(:id, :name_key)
+      expect(keys).to eq(first => 'board|vendor|emr', second => nil, team_publisher => 'event:some-event|vendor|emr')
+      expect { old_publisher('third').then { |id| old[:board_publishers].where(id: id).update(name_key: 'board|vendor|emr') } }
+        .to raise_error(Sequel::UniqueConstraintViolation)
+    end
+  end
+
   describe 'session link' do
     let(:suites) do
       %w[au_core_v200 au_ps_v100 au_core_ci_build basic].map do |id|

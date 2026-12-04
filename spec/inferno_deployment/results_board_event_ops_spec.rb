@@ -12,8 +12,8 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::Store, :results_board do
     described_class.new(clock: -> { time })
   end
 
-  def practice_data(store, time)
-    team, = store.create_team(event_id: event.id, organisation: 'Team Reset (synthetic)', product: 'P', listed: true,
+  def practice_data(store, time, organisation: 'Team Reset (synthetic)')
+    team, = store.create_team(event_id: event.id, organisation: organisation, product: 'P', listed: true,
                               registered_at: time)
     summary = { 'suite' => { 'id' => 'au_ps_v100', 'title' => 'AU PS 1.0.0 Test Suite' }, 'ig' => {}, 'kit' => {} }
     attempt = store.record_attempt(event_id: event.id, team_id: team[:id], practice: true, submitted_at: time,
@@ -56,7 +56,7 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::Store, :results_board do
       expect(later.teams.count).to eq(1)
       expect(later.find_team(team[:id])[:token_digest]).to eq(team[:token_digest])
       # A second process seeing the same boundary does not wipe again.
-      practice_data(later, after_boundary)
+      practice_data(later, after_boundary, organisation: 'Team Reset Again (synthetic)')
       expect(store_at(after_boundary + 5).practice_reset_if_due(event, now: after_boundary + 5)).to be(false)
       expect(later.attempts.count).to eq(1)
       expect { later.practice_reset!(event, now: after_boundary + 5, boundary: ends - (2 * 86_400)) }
