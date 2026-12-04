@@ -34,21 +34,24 @@ module InfernoPlatformTemplate
     # it leaves. This catches the common shapes, not every secret: a digitless or
     # unlabelled value still passes, and the reporter's own review remains the defence.
     JWT = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/
-    BEARER = %r{\bBearer\s+(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{20,}}i
+    BEARER = %r{\bBearer\s+(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}}i
     # Checked by decoding (see credential?), because Basic is also a FHIR resource type.
     BASIC = %r{\bBasic\s+([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9+/=])}i
     # A secret-named key in snake, kebab or camel case, with any prefix (so
-    # INFERNO_CLIENT_SECRET too), then a value of 6 or more token characters that
-    # contains a digit. The value leaves out ":" and brackets, so a URL, a time or
-    # "[redacted]" is not taken for a secret, and a value starting with a date is
-    # skipped. Prose such as "the access token expired" has no ":" or "=" and passes.
+    # INFERNO_CLIENT_SECRET too), then a value of 6 or more characters that contains a
+    # digit. The value may hold any punctuation a password or a percent-encoded form
+    # body can (P@ssw0rd, p%40ss1), but stops at whitespace, quotes, separators, ":"
+    # and brackets, so a URL, a time or "[redacted]" is not taken for a secret, and a
+    # value starting with a date is skipped. Prose such as "the access token expired"
+    # has no ":" or "=" and passes. A bare "token" key is left out: FHIR has a token
+    # search parameter type, so "code token: 85354-9" is ordinary report text.
     SECRET_PAIR = %r{
       (?<![A-Za-z])
-      (?:client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|passw(?:or)?d|secret|token)
+      (?:client[_-]?secret|(?:access|refresh|id|auth|session|bearer|api)[_-]?token|api[_-]?key|secret[_-]?key|passw(?:or)?d|secret)
       ["']?\s*[:=]\s*["']?
-      (?!\d{4}-\d\d-\d\d)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{6,}
+      (?!\d{4}-\d\d-\d\d(?:$|[^0-9A-Za-z]|T\d))(?=[^\s"'&,;:{}\[\]()<>]*\d)[^\s"'&,;:{}\[\]()<>]{6,}
     }xi
-    URL_USERINFO = %r{://[^/\s:@]+:[^/\s@]+@}
+    URL_USERINFO = %r{://[^/\s:@]*:[^/\s@]+@}
     PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/
     CREDENTIAL = Regexp.union(JWT, BEARER, SECRET_PAIR, URL_USERINFO, PRIVATE_KEY)
 
@@ -302,7 +305,7 @@ module InfernoPlatformTemplate
 
       text.scan(BASIC).any? do |(encoded)|
         decoded = encoded.unpack1('m').force_encoding(Encoding::UTF_8)
-        decoded.valid_encoding? && decoded.match?(/\A[[:print:]]+:[[:print:]]*\z/)
+        decoded.valid_encoding? && decoded.match?(/\A[[:print:]]*:[[:print:]]*\z/)
       end
     end
 

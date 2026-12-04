@@ -31,7 +31,8 @@ a secret-named key with a value (`client_secret=`, `accessToken:`,
 `INFERNO_CLIENT_SECRET=`, `password:` and the like), a URL with a password in
 it, or a PEM private key. A key's value must contain a digit and may not
 contain `:` or brackets, so prose that only names a credential, a URL or a
-timestamp still passes. This catches common shapes, not every secret. A secret
+timestamp still passes. A bare `token` key is not checked, because FHIR's
+token search parameter type makes `code token: 85354-9` ordinary report text. This catches common shapes, not every secret. A secret
 in a public issue cannot be fully withdrawn: watchers are emailed the body, and
 GitHub keeps its edit history.
 Optional contact details are public only after an explicit choice and consent.

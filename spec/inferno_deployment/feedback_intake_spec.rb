@@ -207,9 +207,12 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
         'client_secret=s3cr3tValue9', '"access_token": "a1b2c3d4e5f6g7"', 'refresh_token: r1Xq9ZpL0mNs',
         'api_key=AKIA1234567890', 'password: hunter22hunter', '"accessToken": "a1b2c3d4e5f6g7h8"',
         '"clientSecret": "s3cr3tValue9"', 'client-secret: s3cr3tValue9', 'INFERNO_CLIENT_SECRET=s3cr3tValue9',
-        'smart_access_token=a1b2c3d4e5f6', 'token=a1b2c3d4e5f6', '"secret": "x9y8z7w6"', 'password=Tr0ub4d',
+        'smart_access_token=a1b2c3d4e5f6', 'auth_token=a1b2c3d4e5f6', '"secret": "x9y8z7w6"', 'password=Tr0ub4d',
         'authorization: basic dXNlcjpwYXNzd29yZDE=', 'https://admin:hunter22@fhir.example.org/fhir',
-        '-----BEGIN RSA PRIVATE KEY-----'
+        '-----BEGIN RSA PRIVATE KEY-----', 'password=P@ssw0rd', 'password=!Summer2025',
+        'grant_type=client_credentials&client_secret=p%40ss1word', 'authToken=abc123def456',
+        'SECRET_KEY=abc123def456', 'redis://:hunter22@redis:6379/0', 'Authorization: Bearer 3f9c2a71b8d44e0f',
+        'client_secret=2025-01-01abcSECRET', 'Basic OnBhc3N3b3Jk'
       ]
 
       %i[expected actual name].each do |field|
@@ -240,7 +243,10 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
           'Test 1.1.02 failed after the access token expired at 10:15.',
           'Basic HealthcareService1 resource fails validation.', 'id_token: 2025-01-01T10:00:00Z is the expiry',
           'access_token: [redacted-1234]', 'api-key: http://hl7.org.au/fhir/core/2.0.0',
-          'token: 401 Unauthorized', 'password: correct horse'
+          'token: 401 Unauthorized', 'password: correct horse',
+          'Observation search by code token: 85354-9 returned nothing',
+          'identifier token: 8003608833357361 was not matched', 'token: 2.0.0-ballot', 'token: HTTP/1.1 401',
+          'secret: 2025-01-01 is when it was rotated'
         ].each do |value|
           expect(preview_status(report.merge(actual: value))).to eq(200), value
         end
