@@ -66,10 +66,12 @@ The feedback page needs no change. The results-board POC reuses
   handling (scrub the revision, then delete), both pause routes, finding the
   session.
 
-Each PR was read by Fable, a different model from the one that wrote them. The
-first read raised 1 blocker and 7 should-fixes across the three PRs, all fixed
-in one commit per PR. The three PRs trial-merge cleanly together, and the merged
-intake spec passes.
+Each PR was read by Fable, a different model from the one that wrote them,
+over three rounds. The first read raised 1 blocker and 7 should-fixes across
+the three PRs; later rounds found two regressions and one false positive in
+the #249 guard, all fixed. Nothing raised is open except the trade-offs listed
+in #249's body. The three PRs trial-merge cleanly together and the merged
+intake spec passes. Review page: https://claude.ai/artifact/CHP8C8PLgz5fWzbFrmxDHG
 
 ## 3. Needs Kyle
 
