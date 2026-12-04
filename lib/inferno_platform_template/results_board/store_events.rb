@@ -287,6 +287,10 @@ module InfernoPlatformTemplate
         return false if marker >= boundary.to_i
 
         practice_reset!(event, now: now, boundary: boundary)
+      rescue PracticeOver
+        # Practice ended between the caller's clock and the store's (a request at the
+        # boundary): nothing to do. The guard inside practice_reset! still refused.
+        false
       end
 
       # Wipes the event's practice attempts, documents and reports; teams and tokens

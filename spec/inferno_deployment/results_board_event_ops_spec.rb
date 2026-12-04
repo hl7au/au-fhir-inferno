@@ -73,6 +73,17 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::Store, :results_board do
       expect(described_class.new.attempts.count).to eq(0)
     end
 
+    it 'treats a request at the practice boundary as nothing to do, not an error' do
+      store_at(ends - (2 * 86_400)).ensure_event_state(event.id, now: ends - (2 * 86_400))
+      # The request's clock is a moment before practice_ends; the store's own clock is at it.
+      app = RB::Middleware.new(->(_env) { [404, {}, []] }, enabled: true, limiter: board_limiter(admit_event: :ok),
+                                                          clock: -> { ends - 1 }, events: events_hash(event),
+                                                          store: store_at(ends))
+      response = event_get(app, '/board/api/events/test-event/leaderboard')
+      expect(response.status).to eq(200)
+      expect { store_at(ends).practice_reset!(event, now: ends - 1) }.to raise_error(described_class::PracticeOver)
+    end
+
     it 'never touches attempts made outside practice' do
       before = ends - 7200
       store = store_at(before)
