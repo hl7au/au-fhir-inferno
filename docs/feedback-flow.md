@@ -24,6 +24,13 @@ supplied session ID in every published free-text field: what was expected and
 what happened, the name, the email and the test name. A bare session ID pasted
 with no session ID supplied cannot be told apart from an ordinary word, so it is
 not detected; the reporter must review their own text for sensitive data.
+The same fields are refused when they hold a credential shape a reporter could
+paste from a request log or test message: a JWT, an `Authorization: Bearer` or
+`Basic` value, or a secret-named key with a value (`client_secret=`,
+`access_token:`, `password:` and the like). Each value must contain a digit, so
+prose that only names a credential still passes. A secret in a public issue
+cannot be fully withdrawn: GitHub keeps the body's edit history, and only a
+repository admin can delete the issue.
 Optional contact details are public only after an explicit choice and consent.
 
 Reporter text is never live markdown. The reporter attribution, the test context

@@ -28,6 +28,18 @@ module InfernoPlatformTemplate
     # A word-character local part (so no "!@octocat" mention) and a dotted domain.
     EMAIL = /\A\w[\w.%+'-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+\z/
     TEST_NAME_UNSAFE = %r{[^\p{L}\p{N} .,:()'/_-]}
+    # Credential shapes a reporter may paste from a request log or a test message: a
+    # JWT, an Authorization header value, or a secret-named key with a value. A secret
+    # posted to a public issue cannot be fully withdrawn (GitHub keeps the edit history
+    # and only an admin can delete the issue), so it is refused before it leaves. A
+    # value must contain a digit, so prose such as "the Bearer token was rejected" or
+    # "access_token: returned without expiry" still passes.
+    CREDENTIAL = Regexp.union(
+      /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+      %r{\bBearer\s+(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}}i,
+      %r{\bBasic\s+(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{12,}={0,2}},
+      /\b(?:client_secret|access_token|refresh_token|id_token|api[_-]?key|password)["']?\s*[:=]\s*["']?(?=[^\s"',;}]*\d)[^\s"',;}]{8,}/i
+    )
 
     def initialize(app, token: ENV['FEEDBACK_GITHUB_TOKEN'], issue_client: nil, limiter: nil)
       @app = app
@@ -186,6 +198,7 @@ module InfernoPlatformTemplate
       [expected, actual, name, email, test_name, suite_id, test_id, kit_version, suite_version].compact.each do |text|
         raise InvalidReport, 'Remove the session URL before submitting.' if text.match?(SESSION_URL)
         raise InvalidReport, 'Remove the session ID before submitting.' if session_id && text.include?(session_id)
+        raise InvalidReport, 'Remove the token, secret or password before submitting.' if text.match?(CREDENTIAL)
       end
 
       {
