@@ -77,6 +77,13 @@ intake spec passes. Review page: https://claude.ai/artifact/CHP8C8PLgz5fWzbFrmxD
 
 ### 3.1 The real post has never run
 
+**Resolved 4 Dec.** Kyle chose one test issue on `hl7au/au-fhir-inferno`. It was
+posted through the dev form's HTTP path as
+[#252](https://github.com/hl7au/au-fhir-inferno/issues/252): GitHub answered 201,
+the issue is visible to a logged-out visitor, and `#1`, `@octocat` and `<b>`
+render as plain text. It is closed and locked, to be deleted once org issue
+deletion is enabled. The options as first framed:
+
 No issue has ever been created by the bot. The 201 path, how the issue renders,
 and whether GitHub's anti-abuse treats a two-day-old account that only posts
 through the API as spam (a hidden "shadow-banned" issue looks like a success to
