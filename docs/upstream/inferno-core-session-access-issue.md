@@ -38,13 +38,13 @@ A read-only link posted to a chat channel or a ticket lets the reader:
 
 A server-enforced owner capability, plus redaction for everyone else. A working branch is available; summary:
 
-- **Owner key.** Creating a session (`POST /api/test_sessions` or the form `POST /:suite_id`) mints a 256-bit key. The server stores its SHA-256 digest in a new `test_sessions.owner_key_digest` column (migration 011). The browser gets the key in an `HttpOnly; SameSite=Lax` cookie holding the keys of the sessions it created; API clients get `owner_key` in the create response and send it back as `X-Inferno-Session-Key`.
+- **Owner key.** Creating a session (`POST /api/test_sessions` or the form `POST /:suite_id`) mints a 256-bit key. The server stores its SHA-256 digest in a new `test_sessions.owner_key_digest` column (migration 011). The browser gets the key in an `HttpOnly; SameSite=Lax` cookie (with the `__Host-` prefix over https, so a sibling subdomain cannot plant or overwrite it) holding the keys of the sessions it created; API clients get `owner_key` in the create response and send it back as `X-Inferno-Session-Key`. Browser requests do not get `owner_key` in the body, so page JavaScript never sees it.
 - **Access level** per request: `owner` (presented the key), `viewer` (session has a digest, request did not prove it), `legacy` (session created before the migration).
-- **Every controller declares a policy** with `session_access :open | :create | :read | :write`; a request spec fails for a controller without one. `:write` (start or cancel a run, apply a preset) is owner-only. `:read` redacts for non-owners.
+- **Every controller declares a policy** with `session_access :open | :create | :read | :write`; a request spec fails for a controller without one. `:write` (start or cancel a run, apply a preset) is owner-only, and refuses a request the browser marks as coming from another origin (`Sec-Fetch-Site`, `Origin`): the write routes accept form posts, and `SameSite=Lax` does not cover same-site sibling hosts. `:read` redacts for non-owners and sends `Cache-Control: no-store`. A `test_session_id` that is not a string is refused (Sequel reads an array as `IN`).
 - **Redaction** (`Inferno::Utils::SessionRedaction`): credential-typed inputs keep their JSON shape with secret fields replaced by `[REDACTED]`; inputs declared with a new `sensitive: true` option, or with secret-looking names, are replaced whole; auth headers, token fields in JSON and form bodies and URL query strings are replaced; and every secret string learnt from those is scrubbed wherever else it appears in the payload.
 - **Client:** `GET /api/test_sessions/:id` returns `access`; the client enters read-only mode for a viewer regardless of the URL.
 - **Logging:** bodies are logged only with `VERBOSE_REQUEST_LOGGING=true` (and the comparison is fixed).
-- **Legacy sessions:** writes stay open by default so nobody is locked out on upgrade (`INFERNO_LEGACY_SESSION_WRITES=closed` turns that off); reads are redacted for everyone.
+- **Legacy sessions:** writes stay open by default so nobody is locked out on upgrade (`INFERNO_LEGACY_SESSION_WRITES=closed` turns that off); reads are redacted for everyone, and a run clears the session's stored secrets first, so it uses only what its requester supplies.
 
 Not in the branch, worth discussing:
 
