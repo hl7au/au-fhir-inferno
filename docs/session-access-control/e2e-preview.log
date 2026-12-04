@@ -1,4 +1,4 @@
-PASS  owner: form POST creates a session and sets the owner cookie  (session ajHClPtBg54, cookie __Host-inferno_session_keys)
+PASS  owner: form POST creates a session and sets the owner cookie  (session 5TAyoUAcV1i, cookie __Host-inferno_session_keys)
 PASS  owner cookie is HttpOnly, SameSite=Lax, Path=/, Secure
 PASS  owner: starts a run with credentials entered  (HTTP 200)
 PASS  owner: run completes
@@ -20,5 +20,5 @@ PASS  feedback (owner): session and results calls answer 200 with the picker's f
 PASS  feedback: /feedback/ page serves  (HTTP 200)
 PASS  feedback: /feedback/api/config answers  (HTTP 200)
 
-owner session ajHClPtBg54
+owner session 5TAyoUAcV1i
 21/21 checks passed
