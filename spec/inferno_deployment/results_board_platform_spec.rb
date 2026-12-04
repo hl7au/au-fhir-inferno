@@ -1,3 +1,4 @@
+require 'erb'
 require_relative 'support/results_board_support'
 
 # The board's footprint on the rest of the platform: its tables, its footer link, its
@@ -114,6 +115,33 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard, :results_board do
         .not_to include(a_string_starting_with('Submit to event'))
       RB::SessionLink.apply!(suites, enabled: true, events: [event], now: event.ends_at + 1)
       expect(ps.links.map { |link| link[:label] }).to eq(['Give feedback', 'Publish this result'])
+    end
+  end
+
+  describe 'session ID in links' do
+    let(:root) { File.expand_path('../..', __dir__) }
+
+    it 'puts the session ID in the fragment of the board links the banner builds, never in a query' do
+      original = ENV.fetch('RESULTS_BOARD_ENABLED', nil)
+      ENV['RESULTS_BOARD_ENABLED'] = 'true'
+      banner = ERB.new(File.read(File.join(root, 'config/banner.html.erb'))).result
+      board = banner[/const attachBoardSession.*?\n  \};/m]
+      expect(board).to include('/board/event/submit/?id=${submit[1]}#session=${session}', "'/board/publish/#session=' + session")
+      expect(board).not_to match(/[?&]session=/)
+    ensure
+      ENV['RESULTS_BOARD_ENABLED'] = original
+    end
+
+    it 'reads the fragment and removes it before the pages make any request, and ignores ?session=' do
+      %w[board.js board-event.js].each do |name|
+        script = File.read(File.join(root, 'web/assets/scripts', name))
+        reader = script[/const linkedSession = \(\(\) => \{.*?\}\)\(\);/m]
+        expect(reader).to include("new URLSearchParams(location.hash.slice(1))", 'history.replaceState(')
+        # It runs as the script loads, before the first request the page makes.
+        expect(script.index(reader)).to be < script.index('fetch(')
+        expect(script.index(reader)).to be < script.index('start();')
+        expect(script).not_to include("query.get('session')")
+      end
     end
   end
 

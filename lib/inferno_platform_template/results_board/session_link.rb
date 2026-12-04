@@ -1,7 +1,7 @@
 # Adds "Publish this result" to the footer link list Inferno Core renders for each AU
 # suite, only while the board is enabled. The link carries no session: config/banner.html.erb
-# adds ?session= on click, the way it does for the feedback link, so the session ID stays
-# on this origin and is never part of a configured URL.
+# adds #session= on click, in the fragment, which the browser never sends to a server, so the
+# session ID stays out of request lines and logs and is never part of a configured URL.
 module InfernoPlatformTemplate
   module ResultsBoard
     module SessionLink

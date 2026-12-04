@@ -69,9 +69,17 @@ session IDs never logged):
 - `POST /board/api/entries {sessionId, publisher | publisherSlug + managementToken, consent}`
 - `DELETE /board/api/entries/:id` with `Authorization: Bearer <management token>`: withdraw
 
-Pages: `/board/`, `/board/suite/?id=`, `/board/entry/?id=`, `/board/publish/?session=`.
+Pages: `/board/`, `/board/suite/?id=`, `/board/entry/?id=`, `/board/publish/#session=`.
 Each AU suite's footer gets "Publish this result" while the board is enabled; the
-banner adds `?session=` on click, as it does for feedback.
+banner adds `#session=<id>` on click. The session ID travels in the URL fragment, which
+the browser never sends to a server, so it is in no request line or ingress access log;
+the page reads it into memory when its script first runs and removes it from the address
+bar and history with `history.replaceState` before making any request. The old
+`?session=` form is not accepted (nothing else links that way); a page opened with one
+removes it from the address bar and ignores it. The board pages share the site layout,
+which loads jQuery and Popper from cdnjs.cloudflare.com and Bootstrap from cdn.jsdelivr.net
+in `<head>`; those scripts run before the board's own and could read the fragment while it
+is still there.
 
 ## Who may publish
 
@@ -256,10 +264,10 @@ checked against that PR's code here. Until #248 merges, this image falls back to
 session exists" and ignores the owner key header. The event pages need nothing extra: their
 requests are same-origin and carry the cookie by default.
 
-Pages: `/board/event/?id=`, `/board/event/join/?id=`, `/board/event/submit/?id=&session=`
+Pages: `/board/event/?id=`, `/board/event/join/?id=`, `/board/event/submit/?id=#session=`
 and `/board/event/exchange/?id=`. AU PS suites an open event accepts get a "Submit to
-event: <name>" footer link; the banner adds `&session=` on click and the submit page drops
-it from the address bar after submitting. The team token is typed into the page and kept
+event: <name>" footer link; the banner adds `#session=` on click, and the submit page reads
+it and drops it from the address bar before any request, as the publish page does. The team token is typed into the page and kept
 in page memory only, never in browser storage.
 
 ### Scoring, as implemented

@@ -47,9 +47,11 @@
     document.addEventListener(type, attachFeedbackSession, true));
 <% if ENV['RESULTS_BOARD_ENABLED'] == 'true' %>
   // Results board: the platform adds a "Publish this result" footer link to AU suites
-  // while the board is enabled. As with feedback, the session ID is added only when the
-  // link is used, and only on this origin; the board never stores or shows it.
-  // An event's "Submit to event" link works the same way, keeping its ?id=<event>.
+  // while the board is enabled. The session ID is added only when the link is used, and
+  // in the URL fragment (#session=), which the browser never sends to a server, so it
+  // stays out of request lines and access logs; the board page reads it and removes it
+  // from the address bar before making any request. An event's "Submit to event" link
+  // works the same way, keeping its ?id=<event>.
   const attachBoardSession = (event) => {
     const link = event.target.closest?.('a[href^="/board/"]');
     if (!link) return;
@@ -59,7 +61,7 @@
     const match = location.pathname.match(/^\/suites\/(?:test_sessions\/|[^/]+\/)([A-Za-z0-9_-]+)\/?$/);
     if (!match) return;
     const session = encodeURIComponent(match[1]);
-    link.href = submit ? `/board/event/submit/?id=${submit[1]}&session=${session}` : '/board/publish/?session=' + session;
+    link.href = submit ? `/board/event/submit/?id=${submit[1]}#session=${session}` : '/board/publish/#session=' + session;
   };
   ['click', 'contextmenu', 'focusin'].forEach((type) =>
     document.addEventListener(type, attachBoardSession, true));

@@ -8,10 +8,26 @@
 
   const $ = (id) => document.getElementById(id);
   const page = document.querySelector('[data-board-page]')?.dataset.boardPage;
-  const query = new URLSearchParams(location.search);
   const EVENT_ID = /^[a-z0-9-]{1,64}$/;
   const PUBLIC_ID = /^[A-Za-z0-9]{22}$/;
   const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+  // The session ID arrives in the URL fragment (#session=<id>), which the browser never
+  // sends to a server. It is read into memory here, when the script first runs, and the
+  // fragment is removed from the address bar and history before this page makes any
+  // request. A ?session= query (the old link form) is removed too, and not used.
+  const linkedSession = (() => {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const value = fragment.get('session');
+    const search = new URLSearchParams(location.search);
+    if (fragment.has('session') || search.has('session')) {
+      search.delete('session');
+      const rest = search.toString();
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : ''));
+    }
+    return typeof value === 'string' && SESSION_ID.test(value) ? value : '';
+  })();
+  const query = new URLSearchParams(location.search);
   const TOKEN = /^[A-Za-z0-9_-]{43}$/;
   const MAX_SCREENSHOT = 1500000;
   const OUTCOME_LABELS = { loaded: 'Loaded', loaded_with_issues: 'Loaded with issues', failed_to_load: 'Failed to load' };
@@ -264,7 +280,7 @@
     });
   }
 
-  // ---- /board/event/submit/?id=&session= ----
+  // ---- /board/event/submit/?id=#session= ----
 
   function fact(list, term, value) {
     if (!value && value !== 0) return;
@@ -275,8 +291,7 @@
     const event = await loadEvent();
     if (!event) return;
     $('submit-event-link').href = '/board/event/?id=' + encodeURIComponent(event.id);
-    const initial = str(query.get('session'));
-    if (SESSION_ID.test(initial)) $('submit-session').value = initial;
+    if (linkedSession) $('submit-session').value = linkedSession;
     if (event.submissionsOpen !== true) $('submit-status').textContent = 'Submissions are not open for this event just now.';
 
     $('submit-form').addEventListener('submit', async (submitEvent) => {
@@ -304,8 +319,7 @@
         const { ok, data } = await postJson(api(event.id, '/submissions'),
           { sessionId: session, shareDocument: share, syntheticDataOnly: $('submit-synthetic').checked }, token);
         if (!ok || !data?.attempt) throw new Error(data?.error || 'The session could not be submitted.');
-        // The session ID has done its job; keep it out of the address bar and history.
-        history.replaceState(null, '', '/board/event/submit/?id=' + encodeURIComponent(event.id));
+        // The session ID has done its job; drop it from the page.
         $('submit-session').value = '';
         status.textContent = '';
         renderResult(data);

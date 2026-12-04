@@ -5,10 +5,26 @@
 
   const $ = (id) => document.getElementById(id);
   const page = document.querySelector('[data-board-page]')?.dataset.boardPage;
-  const query = new URLSearchParams(location.search);
   const ENTRY_ID = /^[A-Za-z0-9]{22}$/;
   const SUITE_ID = /^[a-z0-9_]{1,100}$/;
   const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+  // The session ID arrives in the URL fragment (#session=<id>), which the browser never
+  // sends to a server. It is read into memory here, when the script first runs, and the
+  // fragment is removed from the address bar and history before this page makes any
+  // request. A ?session= query (the old link form) is removed too, and not used.
+  const linkedSession = (() => {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const value = fragment.get('session');
+    const search = new URLSearchParams(location.search);
+    if (fragment.has('session') || search.has('session')) {
+      search.delete('session');
+      const rest = search.toString();
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : ''));
+    }
+    return typeof value === 'string' && SESSION_ID.test(value) ? value : '';
+  })();
+  const query = new URLSearchParams(location.search);
   const OUTCOMES = ['pass', 'fail', 'error', 'skip', 'omit', 'not_run'];
   const OUTCOME_LABELS = { pass: 'Pass', fail: 'Fail', error: 'Error', skip: 'Skip', omit: 'Omit', not_run: 'Not run' };
   const IDENTITY_LABELS = {
@@ -314,7 +330,7 @@
     });
   }
 
-  // ---- /board/publish/?session= ----
+  // ---- /board/publish/#session= ----
   function publishPage(config) {
     const session = $('board-session');
     let previewed = '';
@@ -399,8 +415,7 @@
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
         });
         if (!ok || !ENTRY_ID.test(str(data?.id))) throw new Error(data?.error || 'The result could not be published.');
-        // The session ID has done its job; keep it out of the address bar and history.
-        history.replaceState(null, '', '/board/publish/');
+        // The session ID has done its job; drop it from the page.
         session.value = '';
         previewed = '';
         $('board-done-link').href = entryHref(data.id);
@@ -446,9 +461,8 @@
     }));
     setMode();
 
-    const initial = str(query.get('session'));
-    if (SESSION_ID.test(initial)) {
-      session.value = initial;
+    if (linkedSession) {
+      session.value = linkedSession;
       preview();
     }
   }
