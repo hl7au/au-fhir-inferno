@@ -10,7 +10,7 @@ subagents past 92%).
 - [x] 1. Core (Opus implementer): store, publish from a session (owner seam, redacted
       copy), entries API (JSON and FHIR TestReport), badges, standing boards per IG
       version, synthetic seed, feature flag, specs.
-- [ ] 2. Event mode (Opus implementer, after 1): event config file, team registration,
+- [x] 2. Event mode (Opus implementer, after 1): event config file, team registration,
       scoring, AU PS track, interop exchange with screenshots, practice resets, static
       archive, event seed.
 - [x] 3. Design doc `docs/results-board-design.md` (this session).
@@ -31,5 +31,8 @@ subagents past 92%).
 
 ## Open
 
-- Session-auth contract: asked both sibling sessions, no reply yet.
-- Deployment target: to ask Kyle.
+- Session-auth contract: delivered (hl7au/au-fhir-inferno#253); the seam defers to it.
+- Deployment: dedicated app, draft aehrc/sparked-argo#552, image tag placeholder to fill
+  from this PR's `image-only` build. Kyle merges; suggested after 11 Dec 17:00 AEDT.
+- Local seeded instance: see the stage 2 report (scratchpad env.sh, Postgres 55433,
+  Redis container results-board-stage2-redis, Puma 4588).

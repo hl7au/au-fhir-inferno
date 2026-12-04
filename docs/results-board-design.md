@@ -120,12 +120,25 @@ Proposed AU PS track scoring (all values are event configuration, not code):
 |---|---|---|
 | Gate | 0 if it fails | Any failed or errored required test in the path being scored makes the attempt 0. A terminology or validator infrastructure error makes it unscored instead |
 | Base, generated | 60 | The kit called `$summary` on the live endpoint and the returned document passed |
-| Base, retrieved | 40 | The kit retrieved an existing document from the live endpoint and it passed |
+| Base, retrieved | 40 | The kit retrieved an existing document from the live endpoint and it passed (including the bundle-instance group when it read the Bundle by id from the server) |
 | Base, pasted | 10 | A bundle supplied by hand passed. Deliberately low: the IG example passes this |
 | Sections | +10 each, cap +100 | Distinct by section code; populated means at least one entry resolving inside the bundle, not an `emptyReason` |
-| Must-support coverage | up to +60 | Proportion of the kit's must-support checks that passed with data present, not skipped |
+| Must-support coverage | up to +60 | Proportion of the kit's must-support tests in the scored path (17 per path in kit 1.1.0) that passed with no warning. The kit passes such a test with a warning when an element is missing, so a warning does not count, and neither does a skip |
 | Interop | 0 | Unscored by design |
 | Ties | | Whoever reached the score first ranks higher |
+
+How an attempt becomes "unscored, retry": no path passed, and every failed or errored
+required test in a path carries a validator-unreachable or terminology-server error
+message (the patterns are one named constant in `event_evidence.rb`). Two known limits. A
+terminology outage that surfaces only as "code not in value set" is read as a real
+failure, and a test that mixes an outage message with a genuine error is read as an
+outage. Neither changes a standing, because both states are worth nothing and never
+replace a best; the kit reporting infrastructure errors as a distinct outcome would
+remove the guesswork.
+
+Practice attempts are flagged and kept off the live board, and wiped daily until
+`practice_ends`. The wipe is guarded inside the store method itself, so it refuses to run
+at or after that instant however it is invoked.
 
 ## What is published, and what never is
 
@@ -143,7 +156,12 @@ requests and responses; headers; tokens; the URL of the endpoint tested.
 In an event, one more thing can be published and only by a separate, explicit choice: the
 document itself, into the interop exchange, with a declaration that it contains synthetic
 data only. That is the single place FHIR content leaves a session, and it is why the
-exchange is event-only, registration-gated and moderated.
+exchange is event-only, registration-gated and moderated. The copy takes only the body
+the kit's own acquisition request recorded (or the pasted bundle input), refuses anything
+that is not a document Bundle, and is passed through the #248 redactor when the image
+carries it. Reading a shared document needs a team token. One thing it does not hide:
+`fullUrl` values keep the server base URL the document was produced with, and the submit
+page says so before the team opts in.
 
 ## Identity and verification
 
@@ -264,7 +282,19 @@ form, a limiter and kill switch, synthetic seed data, and specs that assert a ma
 secret planted in a session's inputs, messages and requests appears nowhere in what is
 stored or served.
 
-Event mode (AU PS track with scoring and the interop exchange) is stage 2 of the POC.
+Event mode is built as well: an event as one file under `config/board_events/`, team
+registration with a registration code and a team token, submission from a session (from
+the browser, or from CI with the team token and the session's owner key), scoring as
+above, a ranked event leaderboard that says it is a connectathon game, the interop
+exchange (shared documents as FHIR Bundles, reports with a note and a screenshot, also
+readable as `DocumentReference`), practice resets, a static archive, and operator tasks
+to remove a report or a document. The demo event is `au-ps-demo-2026`, with six synthetic
+teams.
+
+Not built: the endpoint challenge, signed summaries, organisation verification as a
+process, and any of the public-launch gates below. Not verified: a run against a real
+vendor endpoint with the validator in the loop; local runs used a real Inferno session
+with results written into it.
 
 Deployment: a dedicated Argo CD Application in `aehrc/sparked-argo`, namespace
 `inferno-board-poc`, host `board-poc.preview.inferno.sparked-fhir.com` (under the existing
