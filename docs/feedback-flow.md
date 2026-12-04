@@ -69,8 +69,20 @@ alongside the existing private `inferno.test_session_id`, `inferno.test_run_id`
 and `inferno.test_id` attributes. Search by feedback reference, then narrow by
 test ID and result time. Per-test spans are separate traces. A reference works
 only for traces created after this instrumentation is deployed and while Tempo
-retains them. Session rows may be purged independently; the public issue
-remains useful as a problem report.
+retains them, which is 48 hours. Session rows may be purged independently; the
+public issue remains useful as a problem report.
+
+For anything older, the intake's own log line is the private link. Each posted
+issue logs
+
+```
+Feedback intake: report posted <issue URL> ref=<fb2-...> session=<id> kind=<result|general> suite=<id>
+```
+
+so a maintainer can search Loki (`{namespace="prod-inferno"} |= "report posted"`,
+kept for 31 days) for the issue URL and open the session itself while its row
+survives. Inferno's request log already carries session IDs, so this reaches no
+new audience.
 
 The client reads Inferno's result response, which can contain inputs, outputs,
 messages and request summaries, but keeps only allowlisted scalar fields. Test
@@ -158,6 +170,13 @@ database 0, the one `REDIS_URL` names, and is lost if Redis restarts without
 having saved it, so check it after any Redis restart during an incident. A
 failed GitHub post logs only its HTTP status or error class
 (`Feedback issue post failed: HTTP 401` means the token expired or was revoked).
+
+The intake sits above Inferno's request logger, so it logs its own outcomes, one
+line each and never the report body: `preview shown`, `report posted`, and
+`preview refused` or `report refused` with the status and a fixed reason (the
+validation message, `source_limited`, `global_limited`, `paused` or `Redis
+unavailable`). `{namespace="prod-inferno"} |= "Feedback intake"` in Loki shows
+how the form is being used and whether reporters are hitting the limits.
 
 For community visibility to mean something, maintainers should acknowledge a
 new report in the public issue, reproduce or explain the result, link any

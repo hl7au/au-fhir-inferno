@@ -67,29 +67,45 @@ module InfernoPlatformTemplate
       # Rendering derives the slow feedback reference, so it runs only after a limit
       # admits the request.
       if request.path == PREVIEW_PATH
-        return json(429, error: TOO_MANY) unless @limiter.preview_allowed?(request.ip)
+        unless @limiter.preview_allowed?(request.ip)
+          log('preview refused', 'HTTP 429')
+          return json(429, error: TOO_MANY)
+        end
 
+        log('preview shown')
         return json(200, render(report).slice(:title, :context, :expected, :actual, :reporter, :body))
       end
 
-      case @limiter.admit(request.ip)
-      when :disabled then return json(503, error: PAUSED)
-      when :source_limited, :global_limited then return json(429, error: TOO_MANY)
+      admission = @limiter.admit(request.ip)
+      unless admission == :ok
+        log('report refused', admission == :disabled ? 'HTTP 503 (paused)' : "HTTP 429 (#{admission})")
+        return admission == :disabled ? json(503, error: PAUSED) : json(429, error: TOO_MANY)
       end
 
       issue = render(report)
       url = @issue_client.create(title: issue[:title], body: issue[:body])
+      # The private link from the public issue back to the session. Tempo keeps the
+      # feedback reference for 48 hours; this line keeps the session ID for as long as
+      # the logs are retained. Inferno's own request log already carries session IDs,
+      # so it reaches no new audience.
+      log('report posted', url, "ref=#{FeedbackReference.for(report[:session_id]) || 'none'}",
+          "session=#{report[:session_id] || 'none'}", "kind=#{report[:kind]}", "suite=#{report[:suite_id] || 'none'}")
       json(201, url: url)
     rescue JSON::ParserError, InvalidReport => e
+      # InvalidReport messages are fixed strings, never reporter text.
+      log("#{request.path == PREVIEW_PATH ? 'preview' : 'report'} refused", 'HTTP 422',
+          e.is_a?(InvalidReport) ? "(#{e.message})" : '(unreadable JSON)')
       json(422, error: e.is_a?(InvalidReport) ? e.message : 'The report could not be read.')
     rescue RedisClient::Error
+      log('refused', 'HTTP 503 (Redis unavailable)')
       json(503, error: 'Feedback intake is temporarily unavailable. Please try again later.')
     rescue GitHubIssueClient::Failure
+      # The client has already logged the GitHub status or error class.
       json(502, error: 'The issue could not be posted. Please try again later or use GitHub directly.')
     rescue StandardError => e
       # Fail closed on anything unexpected. Log the class only: exception messages
       # (JSON errors in particular) can quote the report body.
-      warn "Feedback intake failed: #{e.class}"
+      $stderr.puts "Feedback intake failed: #{e.class}"
       json(500, error: 'The report could not be processed. Please try again later or use GitHub directly.')
     end
 
@@ -99,6 +115,13 @@ module InfernoPlatformTemplate
       !@issue_client.nil? && !@limiter.disabled?
     rescue RedisClient::Error
       false
+    end
+
+    # One line per intake outcome, so usage, refusals and pauses are visible in the
+    # logs. The intake sits above Inferno's request logger, which never sees it. Only
+    # fixed words and validated identifiers are logged, never the report body.
+    def log(event, *details)
+      $stderr.puts ['Feedback intake:', event, *details].join(' ')
     end
 
     def same_origin?(request)
@@ -374,7 +397,7 @@ module InfernoPlatformTemplate
         end
         unless response.code == '201'
           # The status only: an expired or revoked token shows up here as 401 or 403.
-          warn "Feedback issue post failed: HTTP #{response.code}"
+          $stderr.puts "Feedback issue post failed: HTTP #{response.code}"
           raise Failure
         end
 
@@ -387,7 +410,7 @@ module InfernoPlatformTemplate
       rescue StandardError => e
         # TLS, protocol, timeout, socket and encoding errors all mean the same thing to
         # the reporter. Log the class only; never the token or request body.
-        warn "Feedback issue post failed: #{e.class}"
+        $stderr.puts "Feedback issue post failed: #{e.class}"
         raise Failure
       end
     end

@@ -230,6 +230,55 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     expect(submit(report, path: described_class::PREVIEW_PATH).status).to eq(200)
   end
 
+  describe 'outcome log' do
+    let(:issue_url) { 'https://github.com/hl7au/au-fhir-inferno/issues/123' }
+
+    it 'links a posted issue to its feedback reference and session ID, without the report text' do
+      allow(issue_client).to receive(:create).and_return(issue_url)
+      expect { submit }.to output(
+        "Feedback intake: report posted #{issue_url} ref=fb2-6263891298eee7b0a0c5c28a session=#{session_id} " \
+        "kind=result suite=au_core_v200\n"
+      ).to_stderr
+    end
+
+    it 'logs a general report without a session as none' do
+      allow(issue_client).to receive(:create).and_return(issue_url)
+      general = report.merge(type: 'general', sessionId: '', suiteId: '', testId: '')
+      expect { submit(general) }.to output(/report posted \S+ ref=none session=none kind=general suite=none$/).to_stderr
+    end
+
+    it 'logs a refusal with its fixed reason and never the reporter text' do
+      payload = report.merge(actual: 'Secret detail inferno.hl7.org.au/suites/au_core_v200/ZZZ999')
+      log = capture_stderr { submit(payload, path: described_class::PREVIEW_PATH) }
+      expect(log).to eq("Feedback intake: preview refused HTTP 422 (Remove the session URL before submitting.)\n")
+      expect(log).not_to include('Secret detail')
+    end
+
+    it 'logs limits and the moderation pause' do
+      allow(limiter).to receive(:admit).and_return(:source_limited, :global_limited, :disabled)
+      expect { submit }.to output("Feedback intake: report refused HTTP 429 (source_limited)\n").to_stderr
+      expect { submit }.to output("Feedback intake: report refused HTTP 429 (global_limited)\n").to_stderr
+      expect { submit }.to output("Feedback intake: report refused HTTP 503 (paused)\n").to_stderr
+      allow(limiter).to receive(:preview_allowed?).and_return(false)
+      expect { submit(report, path: described_class::PREVIEW_PATH) }
+        .to output("Feedback intake: preview refused HTTP 429\n").to_stderr
+    end
+
+    it 'logs a Redis outage' do
+      allow(limiter).to receive(:admit).and_raise(RedisClient::CannotConnectError)
+      expect { submit }.to output("Feedback intake: refused HTTP 503 (Redis unavailable)\n").to_stderr
+    end
+
+    def capture_stderr
+      original = $stderr
+      $stderr = StringIO.new
+      yield
+      $stderr.string
+    ensure
+      $stderr = original
+    end
+  end
+
   it 'reports submission as enabled only when configured and Redis answers' do
     expect(JSON.parse(request.get(described_class::CONFIG_PATH).body)).to eq('enabled' => true)
     allow(limiter).to receive(:disabled?).and_raise(RedisClient::CannotConnectError)
