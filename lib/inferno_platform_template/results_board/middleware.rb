@@ -35,9 +35,12 @@ module InfernoPlatformTemplate
       NOT_OWNER = 'Only the owner of this test session can publish its result.'.freeze
 
       # events: a Hash of event id => EventConfig::Event (default: the event files).
+      # public_origin: the configured origin absolute URLs are built from (Origin.configured,
+      # INFERNO_HOST); nil builds them from the request (see origin.rb).
       def initialize(app, enabled: ResultsBoard.enabled?, store: nil, limiter: nil, builder: nil, clock: -> { Time.now },
-                     events: nil)
+                     events: nil, public_origin: Origin.configured)
         @app = app
+        @public_origin = public_origin
         @enabled = enabled
         @store = store
         @limiter = limiter
@@ -79,7 +82,7 @@ module InfernoPlatformTemplate
 
       def event_api
         @event_api ||= EventApi.new(store: store, limiter: limiter, clock: @clock, events: @events,
-                                    evidence: EventEvidence.new(builder: @builder))
+                                    evidence: EventEvidence.new(builder: @builder), public_origin: @public_origin)
       end
 
       def route(request, path)
@@ -99,7 +102,7 @@ module InfernoPlatformTemplate
         when %r{\A/board/api/entries/([^/]+)/summary\z} then get ? summary(Regexp.last_match(1)) : method_not_allowed
         when '/board/api/boards' then get ? boards(request) : method_not_allowed
         when %r{\A/board/api/boards/([^/]+)\z} then get ? board(request, Regexp.last_match(1)) : method_not_allowed
-        when '/board/fhir/metadata' then get ? fhir(200, FhirMapper.capability_statement(request.base_url, @clock.call)) : method_not_allowed
+        when '/board/fhir/metadata' then get ? fhir(200, FhirMapper.capability_statement(base(request), @clock.call)) : method_not_allowed
         when '/board/fhir/TestReport' then get ? test_report_search(request) : method_not_allowed
         when %r{\A/board/fhir/TestReport/([^/]+)\z} then get ? test_report(request, Regexp.last_match(1)) : method_not_allowed
         when %r{\A/board/badges/([^/]+)\.svg\z} then get ? badge(Regexp.last_match(1)) : method_not_allowed
@@ -127,7 +130,7 @@ module InfernoPlatformTemplate
         return json(404, error: 'No such entry.') if row.nil?
         return json(200, Presenter.withdrawn(row)) if Presenter.withdrawn?(row)
 
-        json(200, Presenter.entry(row, request.base_url, @clock.call))
+        json(200, Presenter.entry(row, base(request), @clock.call))
       end
 
       # The stored summary document byte for byte, so SHA-256 of this body is the
@@ -147,7 +150,7 @@ module InfernoPlatformTemplate
             suiteId: board[:suite_id], suiteTitle: board[:suite_title], igShortName: board[:ig_short_name],
             igPackage: board[:ig_package], igVersion: board[:ig_version], entryCount: board[:entry_count],
             fullSuiteCount: board[:full_suite_count],
-            url: "#{request.base_url}/board/suite/?id=#{board[:suite_id]}"
+            url: "#{base(request)}/board/suite/?id=#{board[:suite_id]}"
           }
         end
         json(200, boards: rows, notice: NOTICE)
@@ -165,7 +168,7 @@ module InfernoPlatformTemplate
              suiteId: suite_id,
              order: 'alphabetical by organisation, then product',
              notRanked: NOT_RANKED, notice: NOTICE,
-             entries: rows.map { |row| Presenter.board_row(row, request.base_url, now) })
+             entries: rows.map { |row| Presenter.board_row(row, base(request), now) })
       end
 
       def test_report(request, id)
@@ -173,7 +176,7 @@ module InfernoPlatformTemplate
         return fhir(404, FhirMapper.operation_outcome('not-found', 'No such TestReport.')) if row.nil?
         return fhir(410, FhirMapper.withdrawn_outcome(row)) if Presenter.withdrawn?(row)
 
-        fhir(200, FhirMapper.test_report(row, request.base_url, @clock.call))
+        fhir(200, FhirMapper.test_report(row, base(request), @clock.call))
       end
 
       def test_report_search(request)
@@ -184,8 +187,8 @@ module InfernoPlatformTemplate
 
         now = @clock.call
         rows = store.live_entries(suite_id: suite_id, now: now, limit: Store::SEARCH_LIMIT, summaries: true)
-        self_url = "#{request.base_url}/board/fhir/TestReport?testscript=#{suite_id}"
-        fhir(200, FhirMapper.search_bundle(rows, request.base_url, self_url, now))
+        self_url = "#{base(request)}/board/fhir/TestReport?testscript=#{suite_id}"
+        fhir(200, FhirMapper.search_bundle(rows, base(request), self_url, now))
       end
 
       def badge(id)
@@ -270,7 +273,7 @@ module InfernoPlatformTemplate
           store.publish(publisher_id: publisher[:id], summary: summary, session_reference: reference)
         end
 
-        base = request.base_url
+        base = base(request)
         body = {
           id: row[:public_id], url: Presenter.entry_url(base, row[:public_id]),
           badgeUrl: Presenter.badge_url(base, row[:public_id]),
@@ -320,8 +323,11 @@ module InfernoPlatformTemplate
       end
 
       def same_origin?(request)
-        origin = request.get_header('HTTP_ORIGIN')
-        !origin.nil? && origin == request.base_url
+        Origin.same_origin?(request, @public_origin)
+      end
+
+      def base(request)
+        Origin.public_base(request, @public_origin)
       end
 
       def method_not_allowed

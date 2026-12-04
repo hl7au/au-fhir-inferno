@@ -25,6 +25,7 @@
 #   presenter.rb          store rows -> public JSON (the single allowlist for output)
 #   badge.rb              SVG badge renderer
 #   fhir_mapper.rb        entry -> FHIR R4 TestReport, search Bundle, CapabilityStatement
+#   origin.rb             the public origin for absolute URLs and the same-origin check
 #   middleware.rb         the Rack routes under /board/
 #   session_link.rb       "Publish this result" footer link on AU suites
 #   demo_seed.rb          synthetic demo publishers and entries
@@ -48,6 +49,7 @@ require_relative 'results_board/summary_builder'
 require_relative 'results_board/session_ownership'
 require_relative 'results_board/declaration'
 require_relative 'results_board/limiter'
+require_relative 'results_board/origin'
 require_relative 'results_board/presenter'
 require_relative 'results_board/badge'
 require_relative 'results_board/fhir_mapper'

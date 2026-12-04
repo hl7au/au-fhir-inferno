@@ -90,5 +90,10 @@ end
 
 RSpec.configure do |config|
   config.include ResultsBoardSupport, :results_board
-  config.before(:each, :results_board) { RB::Schema.ensure! }
+  config.before(:each, :results_board) do
+    RB::Schema.ensure!
+    # .env sets INFERNO_HOST; board URLs in specs come from the mock request unless a spec
+    # passes public_origin to the middleware itself.
+    allow(RB::Origin).to receive(:configured).and_return(nil)
+  end
 end

@@ -52,7 +52,8 @@ module InfernoPlatformTemplate
       NO_TOKEN = 'Send your team token as Authorization: Bearer <token>.'.freeze
       PAUSED = 'Event submissions are paused just now. Please try again later.'.freeze
 
-      def initialize(store:, limiter:, clock:, events: nil, evidence: nil)
+      def initialize(store:, limiter:, clock:, events: nil, evidence: nil, public_origin: nil)
+        @public_origin = public_origin
         @store = store
         @limiter = limiter
         @clock = clock
@@ -93,7 +94,7 @@ module InfernoPlatformTemplate
 
       def event_route(request, event, sub, get)
         case sub
-        when '', '/' then get ? json(200, Presenter.event(event, request.base_url, now)) : method_not_allowed
+        when '', '/' then get ? json(200, Presenter.event(event, base(request), now)) : method_not_allowed
         when '/teams'
           return method_not_allowed unless request.post?
 
@@ -138,7 +139,7 @@ module InfernoPlatformTemplate
         rows = events.values.sort_by(&:starts_at).map do |event|
           { id: event.id, name: event.name, state: event.state(now), practice: event.practice?(now),
             startsAt: Presenter.iso(event.starts_at), endsAt: Presenter.iso(event.ends_at),
-            url: Presenter.event_url(request.base_url, event.id) }
+            url: Presenter.event_url(base(request), event.id) }
         end
         json(200, events: rows, game: EVENT_GAME, notice: NOTICE)
       end
@@ -149,14 +150,14 @@ module InfernoPlatformTemplate
 
       def leaderboard(request, event)
         standings = @store.standings(event.id, practice: practice_board?(event))
-        json(200, Presenter.leaderboard(event, standings, request.base_url, now))
+        json(200, Presenter.leaderboard(event, standings, base(request), now))
       end
 
       def exchange(request, event)
         practice = practice_board?(event)
         counts = @store.report_counts(event.id, practice: practice)
         documents = @store.shared_documents(event.id, practice: practice).map do |row|
-          Presenter.document(row, request.base_url, report_count: counts.fetch(row[:id], 0))
+          Presenter.document(row, base(request), report_count: counts.fetch(row[:id], 0))
         end
         json(200, event: { id: event.id, name: event.name, state: event.state(now), interop: event.interop },
                   exchangeNote: EXCHANGE_UNSCORED, notice: NOTICE, documents: documents,
@@ -174,7 +175,7 @@ module InfernoPlatformTemplate
 
             @store.document_reports(document[:id])
           end
-        json(200, reports: rows.map { |row| Presenter.report(row, request.base_url) },
+        json(200, reports: rows.map { |row| Presenter.report(row, base(request)) },
                   publicNote: 'Report notes and screenshots are public on this event\'s pages.',
                   exchangeNote: EXCHANGE_UNSCORED)
       end
@@ -183,7 +184,7 @@ module InfernoPlatformTemplate
         row = report_in(event, id)
         return json(404, error: 'No such report.') if row.nil?
 
-        json(200, Presenter.report(row, request.base_url))
+        json(200, Presenter.report(row, base(request)))
       end
 
       def screenshot(event, id)
@@ -237,7 +238,7 @@ module InfernoPlatformTemplate
         row = id.match?(PUBLIC_ID) ? @store.find_report(id) : nil
         return fhir(404, FhirMapper.operation_outcome('not-found', 'No such report.')) if row.nil?
 
-        fhir(200, FhirMapper.document_reference(row, request.base_url))
+        fhir(200, FhirMapper.document_reference(row, base(request)))
       end
 
       # ---- writes ----
@@ -266,7 +267,7 @@ module InfernoPlatformTemplate
         json(201, team: Presenter.team_private(team), teamToken: token,
                   tokenNote: 'This team token is shown once and cannot be recovered. You need it to submit, to read ' \
                              'shared documents, to report and to change your listing.',
-                  eventUrl: Presenter.event_url(request.base_url, event.id), game: EVENT_GAME, notice: NOTICE)
+                  eventUrl: Presenter.event_url(base(request), event.id), game: EVENT_GAME, notice: NOTICE)
       end
 
       def set_listing(team, data)
@@ -308,7 +309,7 @@ module InfernoPlatformTemplate
         json(201, attempt: Presenter.attempt(attempt),
                   standing: standing_for(event, team, practice),
                   document: { requested: share, shared: !shared.nil?, id: shared&.[](:public_id), note: note,
-                              exchangeUrl: shared && Presenter.event_url(request.base_url, event.id, 'exchange') },
+                              exchangeUrl: shared && Presenter.event_url(base(request), event.id, 'exchange') },
                   game: EVENT_GAME, notice: NOTICE)
       end
 
@@ -354,7 +355,7 @@ module InfernoPlatformTemplate
                                    practice: event.practice_time?(now), outcome: outcome, note: note,
                                    screenshot: image, screenshot_type: type,
                                    storage_limit: event.screenshot_storage_bytes)
-        json(201, report: Presenter.report(row, request.base_url))
+        json(201, report: Presenter.report(row, base(request)))
       rescue Store::StorageFull => e
         json(507, error: e.message)
       end
@@ -443,8 +444,11 @@ module InfernoPlatformTemplate
       end
 
       def same_origin?(request)
-        origin = request.get_header('HTTP_ORIGIN')
-        !origin.nil? && origin == request.base_url
+        Origin.same_origin?(request, @public_origin)
+      end
+
+      def base(request)
+        Origin.public_base(request, @public_origin)
       end
 
       # Every event write, cheapest check first, so a request that will be refused costs

@@ -19,6 +19,7 @@ environment that does not set the variable.
 | `RESULTS_BOARD_EXPIRY_MONTHS` | `12` | months from a run's finish to its entry's expiry (1 to 60) |
 | `RESULTS_BOARD_VALIDATOR_LABEL` | unset | text shown as the validator, for example `validator-wrapper 1.0.68`; the validator URL itself is never published |
 | `TX_SERVER_URL` | (existing) | its hostname is shown as the terminology server when it is an `https` URL |
+| `INFERNO_HOST` | (existing) | the origin every absolute board URL (entry, badge, TestReport, event pages) is built from; unset, the request's own scheme and `Host` header are used. `X-Forwarded-Host` is never trusted, and a write's `Origin` must match the request's own origin or this one |
 | `REDIS_URL` | (existing) | limits and the kill switch |
 | `RESULTS_BOARD_EVENT_CODE_AU_PS_DEMO_2026` | unset | the demo event's registration code (each event file names its own variable); unset means registration is closed |
 | `RESULTS_BOARD_SEED_PRINT_TOKENS` | unset | `true` prints seeded demo team tokens from `board:seed_demo` (local use only) |

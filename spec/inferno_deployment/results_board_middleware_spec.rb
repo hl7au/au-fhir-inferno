@@ -278,6 +278,37 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::Middleware, :results_board
     end
   end
 
+  describe 'absolute URLs and the same-origin check' do
+    it 'builds URLs from the configured origin, else the Host header, and never from X-Forwarded-Host' do
+      forwarded = lambda do |app|
+        Rack::MockRequest.new(app).post('/board/api/entries', 'CONTENT_TYPE' => 'application/json',
+                                                              'HTTP_ORIGIN' => ResultsBoardSupport::ORIGIN,
+                                                              'HTTP_X_FORWARDED_HOST' => 'evil.example',
+                                                              input: JSON.generate(sessionId: session.id, publisher: declaration,
+                                                                                   consent: consent))
+      end
+      published = forwarded.call(middleware)
+      expect(published.status).to eq(201)
+      expect(published.body).not_to include('evil.example')
+      id = body(published)['id']
+      expect(body(published)['url']).to eq("http://example.org/board/entry/?id=#{id}")
+
+      configured = described_class.new(inner_app, enabled: true, limiter: limiter, clock: clock,
+                                                  public_origin: 'https://inferno.example.org')
+      entry = Rack::MockRequest.new(configured).get("/board/api/entries/#{id}", 'HTTP_X_FORWARDED_HOST' => 'evil.example')
+      expect(body(entry)['url']).to eq("https://inferno.example.org/board/entry/?id=#{id}")
+      expect(entry.body).not_to include('evil.example')
+    end
+
+    it 'refuses a write whose Origin matches only a forged X-Forwarded-Host' do
+      response = Rack::MockRequest.new(middleware).post('/board/api/entries', 'CONTENT_TYPE' => 'application/json',
+                                                                              'HTTP_ORIGIN' => 'http://evil.example',
+                                                                              'HTTP_X_FORWARDED_HOST' => 'evil.example',
+                                                                              input: JSON.generate(sessionId: session.id))
+      expect(response.status).to eq(403)
+    end
+  end
+
   describe 'boards' do
     before do
       RB::DemoSeed.new(out: StringIO.new).run
