@@ -282,6 +282,31 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
       end.to output("Feedback intake: preview refused HTTP 422 (unreadable JSON)\n").to_stderr
     end
 
+    it 'logs the method, type, size, encoding and configuration refusals' do
+      expect { request.get(described_class::PATH) }.to output("Feedback intake: report refused HTTP 405 (method)\n").to_stderr
+      expect { request.post(described_class::PATH, 'CONTENT_TYPE' => 'text/plain', 'HTTP_ORIGIN' => 'http://example.org') }
+        .to output("Feedback intake: report refused HTTP 415 (not JSON)\n").to_stderr
+      expect { submit(report.merge(actual: 'x' * 5000)) }
+        .to output("Feedback intake: report refused HTTP 413 (too long)\n").to_stderr
+      expect do
+        request.post(described_class::PATH, 'CONTENT_TYPE' => 'application/json', 'HTTP_ORIGIN' => 'http://example.org',
+                                            input: "{\"a\": \"\xFF\"}".b)
+      end.to output("Feedback intake: report refused HTTP 422 (invalid UTF-8)\n").to_stderr
+      unconfigured = Rack::MockRequest.new(described_class.new(inner_app, token: '', limiter: limiter))
+      expect { unconfigured.post(described_class::PATH, 'CONTENT_TYPE' => 'application/json') }
+        .to output("Feedback intake: report refused HTTP 503 (not configured)\n").to_stderr
+    end
+
+    it 'still answers 201 when the posted line cannot be computed' do
+      allow(issue_client).to receive(:create).and_return(issue_url)
+      # The first call renders the issue; the second, for the log line, fails.
+      allow(InfernoPlatformTemplate::FeedbackReference).to receive(:for)
+        .and_invoke(->(_id) { 'fb2-000000000000000000000000' }, ->(_id) { raise OpenSSL::KDF::KDFError })
+      response = nil
+      expect { response = submit }.not_to output.to_stderr
+      expect(response.status).to eq(201)
+    end
+
     it 'logs a GitHub failure and an unexpected error under the intake prefix' do
       allow(issue_client).to receive(:create).and_raise(described_class::GitHubIssueClient::Failure)
       expect { submit }.to output("Feedback intake: report refused HTTP 502 (GitHub)\n").to_stderr

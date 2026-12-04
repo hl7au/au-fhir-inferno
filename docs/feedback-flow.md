@@ -175,10 +175,12 @@ failed GitHub post logs only its HTTP status or error class
 (`Feedback issue post failed: HTTP 401` means the token expired or was revoked).
 
 The intake sits above Inferno's request logger, so it logs its own outcomes,
-one line each and never the report body: `preview shown`, `report posted`, or
-`preview refused` / `report refused` with the status and a fixed reason (the
-validation message, `cross-origin`, `source_limited`, `global_limited`,
-`paused`, `Redis unavailable`, `GitHub`, or an exception class).
+never the report body: `preview shown`, `report posted`, or `preview refused` /
+`report refused` with the status and a fixed reason. The reasons are the
+validation message, `method`, `not configured`, `cross-origin`, `not JSON`,
+`too long`, `invalid UTF-8`, `unreadable JSON`, `preview limit`,
+`source_limited`, `global_limited`, `paused`, `Redis unavailable`, `GitHub`
+(after the client's own line), or an exception class.
 `{namespace="prod-inferno"} |= "Feedback"` in Loki shows how the form is being
 used, whether reporters are hitting the limits, and the GitHub client's own
 `Feedback issue post failed` lines.

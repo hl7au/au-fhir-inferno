@@ -89,8 +89,10 @@ module InfernoPlatformTemplate
       # The private link from the public issue back to the session. Tempo keeps the
       # feedback reference for 48 hours; this line keeps the session ID for as long as
       # the logs are retained.
-      log('report posted', url, "ref=#{FeedbackReference.for(report[:session_id]) || 'none'}",
-          "session=#{report[:session_id] || 'none'}", "kind=#{report[:kind]}", "suite=#{report[:suite_id] || 'none'}")
+      log('report posted', url) do
+        ["ref=#{FeedbackReference.for(report[:session_id]) || 'none'}", "session=#{report[:session_id] || 'none'}",
+         "kind=#{report[:kind]}", "suite=#{report[:suite_id] || 'none'}"]
+      end
       json(201, url: url)
     rescue JSON::ParserError
       refuse(request, 422, 'unreadable JSON', 'The report could not be read.')
@@ -125,8 +127,10 @@ module InfernoPlatformTemplate
     # One line per intake outcome, so usage, refusals and pauses are visible in the
     # logs. The intake sits above Inferno's request logger, which never sees it. Only
     # fixed words and validated identifiers are logged, never the report body.
-    # A log failure must never turn a posted report into an error for the reporter.
+    # A log failure must never turn a posted report into an error for the reporter, so
+    # details that need computing come from a block evaluated inside the rescue.
     def log(event, *details)
+      details += yield if block_given?
       $stderr.puts ['Feedback intake:', event, *details].join(' ')
     rescue StandardError
       nil
