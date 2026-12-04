@@ -28,18 +28,29 @@ module InfernoPlatformTemplate
     # A word-character local part (so no "!@octocat" mention) and a dotted domain.
     EMAIL = /\A\w[\w.%+'-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+\z/
     TEST_NAME_UNSAFE = %r{[^\p{L}\p{N} .,:()'/_-]}
-    # Credential shapes a reporter may paste from a request log or a test message: a
-    # JWT, an Authorization header value, or a secret-named key with a value. A secret
-    # posted to a public issue cannot be fully withdrawn (GitHub keeps the edit history
-    # and only an admin can delete the issue), so it is refused before it leaves. A
-    # value must contain a digit, so prose such as "the Bearer token was rejected" or
-    # "access_token: returned without expiry" still passes.
-    CREDENTIAL = Regexp.union(
-      /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
-      %r{\bBearer\s+(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{16,}}i,
-      %r{\bBasic\s+(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{12,}={0,2}},
-      /\b(?:client_secret|access_token|refresh_token|id_token|api[_-]?key|password)["']?\s*[:=]\s*["']?(?=[^\s"',;}]*\d)[^\s"',;}]{8,}/i
-    )
+    # Credential shapes a reporter may paste from a request log, a test message or a
+    # config file. A secret posted to a public issue cannot be fully withdrawn (watchers
+    # are emailed the body, and GitHub keeps its edit history), so it is refused before
+    # it leaves. This catches the common shapes, not every secret: a digitless or
+    # unlabelled value still passes, and the reporter's own review remains the defence.
+    JWT = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/
+    BEARER = %r{\bBearer\s+(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{20,}}i
+    # Checked by decoding (see credential?), because Basic is also a FHIR resource type.
+    BASIC = %r{\bBasic\s+([A-Za-z0-9+/]{8,}={0,2})(?![A-Za-z0-9+/=])}i
+    # A secret-named key in snake, kebab or camel case, with any prefix (so
+    # INFERNO_CLIENT_SECRET too), then a value of 6 or more token characters that
+    # contains a digit. The value leaves out ":" and brackets, so a URL, a time or
+    # "[redacted]" is not taken for a secret, and a value starting with a date is
+    # skipped. Prose such as "the access token expired" has no ":" or "=" and passes.
+    SECRET_PAIR = %r{
+      (?<![A-Za-z])
+      (?:client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|passw(?:or)?d|secret|token)
+      ["']?\s*[:=]\s*["']?
+      (?!\d{4}-\d\d-\d\d)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{6,}
+    }xi
+    URL_USERINFO = %r{://[^/\s:@]+:[^/\s@]+@}
+    PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/
+    CREDENTIAL = Regexp.union(JWT, BEARER, SECRET_PAIR, URL_USERINFO, PRIVATE_KEY)
 
     def initialize(app, token: ENV['FEEDBACK_GITHUB_TOKEN'], issue_client: nil, limiter: nil)
       @app = app
@@ -58,6 +69,7 @@ module InfernoPlatformTemplate
     class InvalidReport < StandardError; end
 
     TOO_MANY = 'Too many reports just now. Please try again later or use GitHub directly.'.freeze
+    CREDENTIAL_FOUND = 'Remove the token, secret or password before submitting.'.freeze
     PAUSED = 'Account-free feedback is paused just now. You can still post this report through GitHub.'.freeze
 
     private
@@ -198,7 +210,7 @@ module InfernoPlatformTemplate
       [expected, actual, name, email, test_name, suite_id, test_id, kit_version, suite_version].compact.each do |text|
         raise InvalidReport, 'Remove the session URL before submitting.' if text.match?(SESSION_URL)
         raise InvalidReport, 'Remove the session ID before submitting.' if session_id && text.include?(session_id)
-        raise InvalidReport, 'Remove the token, secret or password before submitting.' if text.match?(CREDENTIAL)
+        raise InvalidReport, CREDENTIAL_FOUND if credential?(text)
       end
 
       {
@@ -278,8 +290,20 @@ module InfernoPlatformTemplate
       return '' unless value.is_a?(String)
       raise InvalidReport, 'A report field is too long.' if value.length > 150
 
+      # Checked before the unsafe characters become spaces, which would break up a key=value.
+      raise InvalidReport, CREDENTIAL_FOUND if credential?(value)
+
       name = fence_safe(value).gsub(TEST_NAME_UNSAFE, ' ').squeeze(' ').strip
       name.match?(%r{://|www\.}i) ? '' : name
+    end
+
+    def credential?(text)
+      return true if text.match?(CREDENTIAL)
+
+      text.scan(BASIC).any? do |(encoded)|
+        decoded = encoded.unpack1('m').force_encoding(Encoding::UTF_8)
+        decoded.valid_encoding? && decoded.match?(/\A[[:print:]]+:[[:print:]]*\z/)
+      end
     end
 
     def plain(value, max)

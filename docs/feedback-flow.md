@@ -25,12 +25,15 @@ what happened, the name, the email and the test name. A bare session ID pasted
 with no session ID supplied cannot be told apart from an ordinary word, so it is
 not detected; the reporter must review their own text for sensitive data.
 The same fields are refused when they hold a credential shape a reporter could
-paste from a request log or test message: a JWT, an `Authorization: Bearer` or
-`Basic` value, or a secret-named key with a value (`client_secret=`,
-`access_token:`, `password:` and the like). Each value must contain a digit, so
-prose that only names a credential still passes. A secret in a public issue
-cannot be fully withdrawn: GitHub keeps the body's edit history, and only a
-repository admin can delete the issue.
+paste from a request log, test message or config file: a JWT, an
+`Authorization: Bearer` value, a `Basic` value that decodes to `user:password`,
+a secret-named key with a value (`client_secret=`, `accessToken:`,
+`INFERNO_CLIENT_SECRET=`, `password:` and the like), a URL with a password in
+it, or a PEM private key. A key's value must contain a digit and may not
+contain `:` or brackets, so prose that only names a credential, a URL or a
+timestamp still passes. This catches common shapes, not every secret. A secret
+in a public issue cannot be fully withdrawn: watchers are emailed the body, and
+GitHub keeps its edit history.
 Optional contact details are public only after an explicit choice and consent.
 
 Reporter text is never live markdown. The reporter attribution, the test context

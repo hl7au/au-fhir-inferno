@@ -205,7 +205,11 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
         jwt, "Authorization: Bearer #{jwt}", 'Authorization: Bearer 3f9c2a71b8d44e0f9a6c',
         'bearer 3f9c2a71b8d44e0f9a6c', 'Authorization: Basic dXNlcjpwYXNzd29yZDE=',
         'client_secret=s3cr3tValue9', '"access_token": "a1b2c3d4e5f6g7"', 'refresh_token: r1Xq9ZpL0mNs',
-        'api_key=AKIA1234567890', 'password: hunter22hunter'
+        'api_key=AKIA1234567890', 'password: hunter22hunter', '"accessToken": "a1b2c3d4e5f6g7h8"',
+        '"clientSecret": "s3cr3tValue9"', 'client-secret: s3cr3tValue9', 'INFERNO_CLIENT_SECRET=s3cr3tValue9',
+        'smart_access_token=a1b2c3d4e5f6', 'token=a1b2c3d4e5f6', '"secret": "x9y8z7w6"', 'password=Tr0ub4d',
+        'authorization: basic dXNlcjpwYXNzd29yZDE=', 'https://admin:hunter22@fhir.example.org/fhir',
+        '-----BEGIN RSA PRIVATE KEY-----'
       ]
 
       %i[expected actual name].each do |field|
@@ -219,6 +223,10 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
         end
       end
 
+      it 'refuses a credential in the test name before it is reduced to title characters' do
+        expect(preview_status(report.merge(testName: '1.1.02 client_secret=s3cr3tValue9'))).to eq(422)
+      end
+
       it 'refuses a credential on submission without creating an issue' do
         expect(issue_client).not_to receive(:create)
         expect(submit(report.merge(actual: "Sent Bearer #{jwt}")).status).to eq(422)
@@ -229,7 +237,10 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
           'The Bearer token was rejected with a 401.', 'access_token: returned without expiry',
           'password: not provided', 'Basic authentication failed against the server.',
           'The client_secret field is required but the test says optional.', 'eyJ is how a JWT starts.',
-          'Test 1.1.02 failed after the access token expired at 10:15.'
+          'Test 1.1.02 failed after the access token expired at 10:15.',
+          'Basic HealthcareService1 resource fails validation.', 'id_token: 2025-01-01T10:00:00Z is the expiry',
+          'access_token: [redacted-1234]', 'api-key: http://hl7.org.au/fhir/core/2.0.0',
+          'token: 401 Unauthorized', 'password: correct horse'
         ].each do |value|
           expect(preview_status(report.merge(actual: value))).to eq(200), value
         end
