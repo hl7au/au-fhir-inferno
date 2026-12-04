@@ -1,4 +1,4 @@
-From 3eabba0333eaf5f7ce9c160470bd5854864c7351 Mon Sep 17 00:00:00 2001
+From d0f18b46601d7eb50aa2bba96c3d40b8e288df7b Mon Sep 17 00:00:00 2001
 From: Kyle Pettigrew <kylepettigrew@gmail.com>
 Date: Fri, 4 Dec 2026 11:14:26 +1000
 Subject: [PATCH] Enforce session ownership on the server and redact
@@ -33,7 +33,7 @@ APIs returned entered credentials and recorded Authorization headers.
  .../apps/web/controllers/controller.rb        |   3 +
  .../apps/web/controllers/requests/show.rb     |   2 +
  .../apps/web/controllers/requirements/show.rb |   2 +
- .../web/controllers/session_access_control.rb | 238 +++++++++++++
+ .../web/controllers/session_access_control.rb | 246 ++++++++++++++
  .../apps/web/controllers/test_runs/create.rb  |   2 +
  .../apps/web/controllers/test_runs/destroy.rb |   2 +
  .../controllers/test_runs/results/index.rb    |   2 +
@@ -59,7 +59,7 @@ APIs returned entered credentials and recorded Authorization headers.
  lib/inferno/utils/session_access.rb           | 121 +++++++
  lib/inferno/utils/session_redaction.rb        | 316 ++++++++++++++++++
  spec/requests/session_access_spec.rb          | 115 +++++++
- 32 files changed, 873 insertions(+), 16 deletions(-)
+ 32 files changed, 881 insertions(+), 16 deletions(-)
  create mode 100644 .rspec-run.log
  create mode 100644 lib/inferno/apps/web/controllers/session_access_control.rb
  create mode 100644 lib/inferno/db/migrations/011_add_test_session_owner_key_digest.rb
@@ -145,10 +145,11 @@ index 3b13cb6..69a93ed 100644
              halt 404 if requirement.nil?
 diff --git a/lib/inferno/apps/web/controllers/session_access_control.rb b/lib/inferno/apps/web/controllers/session_access_control.rb
 new file mode 100644
-index 0000000..7491b11
+index 0000000..9c61fe1
 --- /dev/null
 +++ b/lib/inferno/apps/web/controllers/session_access_control.rb
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,246 @@
++require 'uri'
 +require_relative '../../../utils/session_access'
 +require_relative '../../../utils/session_redaction'
 +
@@ -258,14 +259,21 @@ index 0000000..7491b11
 +          # same-site and could post a form-encoded run. A browser says where a request came
 +          # from in Sec-Fetch-Site and Origin; anything but this origin is refused. Scripts
 +          # send neither and are unaffected.
++          #
++          # Sec-Fetch-Site decides when present (every current browser sends it).
++          # Otherwise Origin is compared by host only: TLS often ends at a proxy, so the
++          # scheme Rack sees need not match the browser's.
 +          def cross_site?(env)
 +            fetch_site = env['HTTP_SEC_FETCH_SITE']
-+            return true if fetch_site && !%w[same-origin none].include?(fetch_site)
++            return !%w[same-origin none].include?(fetch_site) if fetch_site
 +
 +            origin = env['HTTP_ORIGIN']
 +            return false if origin.nil? || origin.empty?
 +
-+            origin != Rack::Request.new(env).base_url
++            origin_host = URI.parse(origin).host
++            origin_host.nil? || origin_host.casecmp(Rack::Request.new(env).host.to_s) != 0
++          rescue URI::InvalidURIError
++            true
 +          end
 +
 +          # A client that loaded redacted values can send "[REDACTED]" back. An owner keeps

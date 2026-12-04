@@ -1,3 +1,4 @@
+require 'uri'
 require_relative 'session_access'
 require_relative 'session_redaction'
 
@@ -185,14 +186,21 @@ module InfernoPlatformTemplate
       # same-site and could post a form-encoded run. A browser says where a request came
       # from in Sec-Fetch-Site and Origin; anything but this origin is refused. Scripts
       # send neither and are unaffected.
+      #
+      # Sec-Fetch-Site decides when present (every current browser sends it). Otherwise
+      # Origin is compared by host only: TLS ends at the ingress, so the scheme Rack sees
+      # need not match the browser's.
       def cross_site?(env)
         fetch_site = env['HTTP_SEC_FETCH_SITE']
-        return true if fetch_site && !%w[same-origin none].include?(fetch_site)
+        return !%w[same-origin none].include?(fetch_site) if fetch_site
 
         origin = env['HTTP_ORIGIN']
         return false if origin.nil? || origin.empty?
 
-        origin != Rack::Request.new(env).base_url
+        origin_host = URI.parse(origin).host
+        origin_host.nil? || origin_host.casecmp(Rack::Request.new(env).host.to_s) != 0
+      rescue URI::InvalidURIError
+        true
       end
 
       # A client that loaded redacted values can send "[REDACTED]" back. An owner keeps

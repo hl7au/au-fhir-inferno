@@ -432,6 +432,12 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
       expect(start_run(same).status).to eq(200)
     end
 
+    # Behind the ingress Rack may see http while the browser sent https.
+    it 'compares Origin by host only, so TLS ending at the proxy does not refuse the owner' do
+      Inferno::Repositories::TestRuns.new.mark_as_done(test_run.id)
+      expect(start_run(owner_env.merge('HTTP_ORIGIN' => 'https://example.org')).status).to eq(200)
+    end
+
     context 'with a legacy session' do
       let(:seeded) { seed_session(owned: false) }
 
