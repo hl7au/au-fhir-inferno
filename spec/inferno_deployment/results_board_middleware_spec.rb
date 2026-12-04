@@ -64,6 +64,21 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::Middleware, :results_board
       expect(RB::SessionOwnership.owner?(nil, 'missing1A')).to be(false)
       expect(publish.status).to eq(201)
     end
+
+    it 'defers to the #248 SessionAccess contract when the image carries it' do
+      request = Object.new
+      contract = Module.new { def self.owner?(_request, _session_id) = raise('unstubbed') }
+      stub_const('InfernoPlatformTemplate::SessionAccess', contract)
+
+      allow(contract).to receive(:owner?).with(request, session.id).and_return(false)
+      expect(RB::SessionOwnership.owner?(request, session.id)).to be(false)
+
+      allow(contract).to receive(:owner?).with(request, session.id).and_return(true)
+      expect(RB::SessionOwnership.owner?(request, session.id)).to be(true)
+
+      expect(contract).not_to receive(:owner?).with(request, 'missing1A')
+      expect(RB::SessionOwnership.owner?(request, 'missing1A')).to be(false)
+    end
   end
 
   describe 'write posture' do
