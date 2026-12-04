@@ -184,13 +184,35 @@ submissions 120 and 2,000, reports 120 and 1,000, listing changes 60 and 600 (si
 connectathon room behind one address). Report deletion uses the withdrawal bucket and,
 like withdrawal, ignores the kill switch.
 
-A CI job submits like this (the session owner key header applies once #248 lands):
+A scripted (CI) submission needs two credentials. The team token proves which team is
+submitting (`Authorization: Bearer`). The session's owner key proves the caller owns the
+session: under the #248 session access contract (PR #253) a browser proves it with the
+`__Host-inferno_session_keys` cookie (`inferno_session_keys` over plain http), and a script
+with the header `X-Inferno-Session-Key: <owner_key>`, where `owner_key` comes from the
+script's own `POST /api/test_sessions` response. `SessionOwnership.owner?` reads both
+forms from the same request, so the script sends both headers:
 
 ```
+# 1. Create the session; keep its id and owner key from the response.
+curl -sS -X POST "https://<host>/api/test_sessions?test_suite_id=au_ps_v100" > session.json
+SESSION_ID=$(jq -r .id session.json)
+OWNER_KEY=$(jq -r .owner_key session.json)
+
+# 2. Run the AU PS groups against your endpoint with the same X-Inferno-Session-Key
+#    header on every call, and wait for the run to finish.
+
+# 3. Submit the finished session to the event.
 curl -sS -X POST https://<host>/board/api/events/au-ps-demo-2026/submissions \
-  -H "Authorization: Bearer $TEAM_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"sessionId":"<session id>","shareDocument":false}'
+  -H "Authorization: Bearer $TEAM_TOKEN" \
+  -H "X-Inferno-Session-Key: $OWNER_KEY" \
+  -H 'Content-Type: application/json' \
+  -d "{\"sessionId\":\"$SESSION_ID\",\"shareDocument\":false}"
 ```
+
+The field name `owner_key` in the session response is as #253 describes it and has not been
+checked against that PR's code here. Until #248 merges, this image falls back to "the
+session exists" and ignores the owner key header. The event pages need nothing extra: their
+requests are same-origin and carry the cookie by default.
 
 Pages: `/board/event/?id=`, `/board/event/join/?id=`, `/board/event/submit/?id=&session=`
 and `/board/event/exchange/?id=`. AU PS suites an open event accepts get a "Submit to

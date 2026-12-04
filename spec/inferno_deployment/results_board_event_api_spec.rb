@@ -91,6 +91,24 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       expect(RB::Store.new.attempts.count).to eq(0)
     end
 
+    it 'hands the ownership check the real request, so a script\'s X-Inferno-Session-Key reaches it' do
+      token = registered
+      session = event_session
+      seen = nil
+      allow(RB::SessionOwnership).to receive(:owner?) do |request, session_id|
+        seen = [request.get_header('HTTP_X_INFERNO_SESSION_KEY'), request.get_header('HTTP_AUTHORIZATION'), session_id]
+        true
+      end
+      response = Rack::MockRequest.new(app).post("#{base}/submissions",
+                                                 'CONTENT_TYPE' => 'application/json',
+                                                 'HTTP_AUTHORIZATION' => "Bearer #{token}",
+                                                 'HTTP_X_INFERNO_SESSION_KEY' => 'owner-key-from-session-create',
+                                                 input: JSON.generate(sessionId: session.id))
+      expect(response.status).to eq(201)
+      expect(seen).to eq(['owner-key-from-session-create', "Bearer #{token}", session.id])
+      expect(every_board_row.to_s).not_to include('owner-key-from-session-create')
+    end
+
     it 'accepts a bearer token with no Origin (CI), refuses a foreign Origin and a missing token' do
       token = registered
       session = event_session
