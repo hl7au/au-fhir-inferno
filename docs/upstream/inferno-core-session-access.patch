@@ -1,4 +1,4 @@
-From d0f18b46601d7eb50aa2bba96c3d40b8e288df7b Mon Sep 17 00:00:00 2001
+From d7e0b48e32b01519d29c00439d6908c28d827075 Mon Sep 17 00:00:00 2001
 From: Kyle Pettigrew <kylepettigrew@gmail.com>
 Date: Fri, 4 Dec 2026 11:14:26 +1000
 Subject: [PATCH] Enforce session ownership on the server and redact
@@ -33,7 +33,7 @@ APIs returned entered credentials and recorded Authorization headers.
  .../apps/web/controllers/controller.rb        |   3 +
  .../apps/web/controllers/requests/show.rb     |   2 +
  .../apps/web/controllers/requirements/show.rb |   2 +
- .../web/controllers/session_access_control.rb | 246 ++++++++++++++
+ .../web/controllers/session_access_control.rb | 251 +++++++++++++
  .../apps/web/controllers/test_runs/create.rb  |   2 +
  .../apps/web/controllers/test_runs/destroy.rb |   2 +
  .../controllers/test_runs/results/index.rb    |   2 +
@@ -56,10 +56,10 @@ APIs returned entered credentials and recorded Authorization headers.
  lib/inferno/dsl/input_output_handling.rb      |   3 +
  lib/inferno/entities/input.rb                 |   1 +
  .../utils/middleware/request_logger.rb        |  21 +-
- lib/inferno/utils/session_access.rb           | 121 +++++++
- lib/inferno/utils/session_redaction.rb        | 316 ++++++++++++++++++
- spec/requests/session_access_spec.rb          | 115 +++++++
- 32 files changed, 881 insertions(+), 16 deletions(-)
+ lib/inferno/utils/session_access.rb           | 126 +++++++
+ lib/inferno/utils/session_redaction.rb        | 352 ++++++++++++++++++
+ spec/requests/session_access_spec.rb          | 115 ++++++
+ 32 files changed, 927 insertions(+), 16 deletions(-)
  create mode 100644 .rspec-run.log
  create mode 100644 lib/inferno/apps/web/controllers/session_access_control.rb
  create mode 100644 lib/inferno/db/migrations/011_add_test_session_owner_key_digest.rb
@@ -145,10 +145,10 @@ index 3b13cb6..69a93ed 100644
              halt 404 if requirement.nil?
 diff --git a/lib/inferno/apps/web/controllers/session_access_control.rb b/lib/inferno/apps/web/controllers/session_access_control.rb
 new file mode 100644
-index 0000000..9c61fe1
+index 0000000..dbd0a33
 --- /dev/null
 +++ b/lib/inferno/apps/web/controllers/session_access_control.rb
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,251 @@
 +require 'uri'
 +require_relative '../../../utils/session_access'
 +require_relative '../../../utils/session_redaction'
@@ -233,9 +233,10 @@ index 0000000..9c61fe1
 +            browser_request?(req.env) ? nil : key
 +          end
 +
-+          # Browsers send Sec-Fetch-* on every request; scripts do not.
++          # Browsers send Sec-Fetch-Site on every request; scripts do not (Node's fetch
++          # sends Sec-Fetch-Mode but not Sec-Fetch-Site).
 +          def browser_request?(env)
-+            env.key?('HTTP_SEC_FETCH_MODE') || env.key?('HTTP_SEC_FETCH_SITE')
++            env.key?('HTTP_SEC_FETCH_SITE')
 +          end
 +        end
 +
@@ -280,6 +281,9 @@ index 0000000..9c61fe1
 +          # the stored secret. In a legacy session, where anyone with the ID may run, stored
 +          # secrets are never reused: the run gets only what this request supplies.
 +          def reconcile_redacted_inputs(req, session_id, level)
++            # Legacy: clear first, whatever shape the inputs take.
++            clear_stored_secrets(session_id) if level == :legacy
++
 +            inputs = req.params[:inputs]
 +            return unless inputs.is_a?(Array)
 +
@@ -293,8 +297,6 @@ index 0000000..9c61fe1
 +              name = input[:name].to_s.downcase
 +              level == :owner ? restore_marked(input, stored[name]) : strip_marked(input)
 +            end
-+
-+            clear_stored_secrets(session_id) if level == :legacy
 +          end
 +
 +          # Returns true when the input should be dropped.
@@ -332,6 +334,9 @@ index 0000000..9c61fe1
 +          # what the request omits, leaves no way to keep a stored secret by naming it in a
 +          # form core ignores (another case, an unknown name).
 +          def clear_stored_secrets(session_id)
++            # A run in flight still needs them; core refuses this one with 409.
++            return if Inferno::Repositories::TestRuns.new.active_test_run_for_session?(session_id)
++
 +            input_types = Inferno::Utils::SessionRedaction.input_types_for(session_id)
 +            redaction = Inferno::Utils::SessionRedaction.new(input_types:)
 +            rows = Inferno::Repositories::SessionData::Model.where(test_session_id: session_id)
@@ -764,10 +769,10 @@ index bf6d0d0..807f652 100644
      end
 diff --git a/lib/inferno/utils/session_access.rb b/lib/inferno/utils/session_access.rb
 new file mode 100644
-index 0000000..4d432a0
+index 0000000..7dd8c8e
 --- /dev/null
 +++ b/lib/inferno/utils/session_access.rb
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,126 @@
 +require 'digest'
 +require 'rack'
 +require 'securerandom'
@@ -849,8 +854,13 @@ index 0000000..4d432a0
 +
 +      # [[session_id, key], ...], newest first, as the browser sent them.
 +      def cookie_entries(env)
++        # The __Host- cookie can only have been set over https by this host, so it is
++        # trusted whenever present (a proxy chain can make ssl? read false). The plain name
++        # counts only over http, where a __Host- cookie cannot exist.
 +        request = Rack::Request.new(env)
-+        raw = request.ssl? ? request.cookies[SECURE_COOKIE_NAME].to_s : request.cookies[COOKIE_NAME].to_s
++        cookies = request.cookies
++        raw = cookies[SECURE_COOKIE_NAME] || (request.ssl? ? nil : cookies[COOKIE_NAME])
++        raw = raw.to_s
 +        raw.split(ENTRY_SEPARATOR).filter_map do |entry|
 +          id, key = entry.split(':', 2)
 +          [id, key] if id.present? && key.present?
@@ -891,10 +901,10 @@ index 0000000..4d432a0
 +end
 diff --git a/lib/inferno/utils/session_redaction.rb b/lib/inferno/utils/session_redaction.rb
 new file mode 100644
-index 0000000..da5922a
+index 0000000..b15a1b0
 --- /dev/null
 +++ b/lib/inferno/utils/session_redaction.rb
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,352 @@
 +require 'erb'
 +require 'json'
 +require 'rack'
@@ -927,6 +937,17 @@ index 0000000..da5922a
 +
 +      SECRET_NAME_PATTERN =
 +        /secret|token|password|passwd|api[_-]?key|credential|header_value|auth|cookie|private[_-]?key|session/i
++
++      # Query and form parameter names are matched exactly, not by SECRET_NAME_PATTERN, which
++      # would also catch FHIR search parameters (author, authoredon, _page_token).
++      SECRET_PARAMS = (SECRET_FIELDS + %w[token api_key apikey key secret code auth_token session_token]).freeze
++
++      # Fields that identify things rather than carry values. The scrub leaves them alone, so
++      # a secret that happens to equal an id cannot blank the structure the client reads.
++      STRUCTURAL_FIELDS = %w[
++        id test_id test_group_id test_suite_id test_session_id test_run_id result result_id
++        created_at updated_at status name type
++      ].freeze
 +
 +      # Inputs whose *value* names a header that carries a credential (the AU kits'
 +      # header_name/header_value pairs): the header with that name is redacted on recorded
@@ -1003,6 +1024,10 @@ index 0000000..da5922a
 +      # Redacts one I/O value served raw by the results I/O route.
 +      def redact_io_value(name, type, value)
 +        collect_entry('name' => name, 'value' => value, 'type' => type)
++        if !secret_name?(name, type) && (parsed = parse_json_container(value))
++          collect(parsed)
++          return scrub(redact_tree(parsed)).to_json
++        end
 +        redacted = redact_entry_value(name, type, value)
 +        scrub(redacted.is_a?(String) ? redacted : redacted.to_json)
 +      end
@@ -1014,7 +1039,7 @@ index 0000000..da5922a
 +      # A query or form parameter: the secret fields, or any name that looks secret
 +      # (token=, apikey=, api_key=, session=).
 +      def secret_param?(key)
-+        secret_field?(key) || key.to_s.match?(SECRET_NAME_PATTERN)
++        SECRET_PARAMS.include?(key.to_s.downcase)
 +      end
 +
 +      # Replaces every known secret string inside strings of `payload`.
@@ -1024,7 +1049,7 @@ index 0000000..da5922a
 +          scrubbed = payload
 +          secrets.each { |secret| scrubbed = scrubbed.gsub(secret, MARKER) if scrubbed.include?(secret) }
 +          scrubbed
-+        when Hash then payload.transform_values { |v| scrub(v) }
++        when Hash then payload.to_h { |k, v| [k, STRUCTURAL_FIELDS.include?(k.to_s) ? v : scrub(v)] }
 +        when Array then payload.map { |v| scrub(v) }
 +        else payload
 +        end
@@ -1048,13 +1073,26 @@ index 0000000..da5922a
 +        when Hash
 +          learn_entry(node) if name_value_entry?(node)
 +          node.each do |key, value|
-+            add_secret(value) if secret_field?(key) && !value.is_a?(Hash) && !value.is_a?(Array)
++            add_secret(value) if (secret_field?(key) || secret_param?(key)) && !value.is_a?(Hash) && !value.is_a?(Array)
 +            collect(value)
 +          end
 +        when Array then node.each { |v| collect(v) }
 +        when String
 +          parsed = parse_json_container(node)
-+          collect(parsed) if parsed
++          parsed ? collect(parsed) : collect_params(node)
++        end
++      end
++
++      # Secret parameters in a form body or URL (query and fragment), so their copies
++      # elsewhere are scrubbed too.
++      def collect_params(text)
++        return unless text.include?('=')
++
++        text.split(/[?#&\s]/).each do |pair|
++          key, value = pair.split('=', 2)
++          add_secret(Rack::Utils.unescape(value.to_s)) if value && secret_param?(Rack::Utils.unescape(key.to_s))
++        rescue ArgumentError
++          next
 +        end
 +      end
 +
@@ -1094,8 +1132,9 @@ index 0000000..da5922a
 +          candidate = candidate.strip
 +          next if candidate.length < MIN_SCRUB_LENGTH || candidate == MARKER
 +
-+          # The secret as stored, and as it appears inside a URL or a form body.
-+          @secrets |= [candidate, Rack::Utils.escape(candidate), ERB::Util.url_encode(candidate)].uniq
++          # The secret as stored, inside a URL or form body, and inside a JSON string.
++          @secrets |= [candidate, Rack::Utils.escape(candidate), ERB::Util.url_encode(candidate),
++                       candidate.to_json[1..-2]].uniq
 +        end
 +        # Longest first, so a whole value is replaced before a substring of it.
 +        @secrets.sort_by! { |s| -s.length }
@@ -1125,7 +1164,9 @@ index 0000000..da5922a
 +
 +      def redact_entry(entry)
 +        entry.to_h do |key, value|
-+          if key.to_s == 'value'
++          if key.to_s == 'value' && entry['name'].to_s.casecmp('location').zero? && value.is_a?(String)
++            [key, redact_url(value)]
++          elsif key.to_s == 'value'
 +            [key, redact_entry_value(entry['name'], entry['type'], value)]
 +          else
 +            [key, redact_tree(value)]
@@ -1145,7 +1186,9 @@ index 0000000..da5922a
 +          redacted = redact_fields(parsed)
 +          value.is_a?(String) ? redacted.to_json : redacted
 +        elsif value.is_a?(String) && (parsed = parse_json_container(value))
-+          redact_tree(parsed).to_json
++          # Scrubbed before serialising: to_json escapes quotes, newlines and &<>, after which
++          # a secret holding them would no longer match.
++          scrub(redact_tree(parsed)).to_json
 +        else
 +          redact_tree(value)
 +        end
@@ -1169,8 +1212,10 @@ index 0000000..da5922a
 +        body
 +      end
 +
++      # name=value pairs joined by &; values may hold whitespace (a body with a stray
++      # newline or space still has to be redacted).
 +      def form_encoded?(body)
-+        body.match?(/\A[^\s{<\[]+=[^\s]*\z/)
++        body.match?(/\A[\w.%\[\]+-]+=/)
 +      end
 +
 +      def redact_form(body)
@@ -1183,10 +1228,11 @@ index 0000000..da5922a
 +      def redact_url(url)
 +        # Credentials in the authority: https://user:pass@host/...
 +        url = url.sub(%r{\A([a-z][a-z0-9+.-]*://)[^/@?#]+@}i, "\\1#{MARKER}@")
++        url, fragment = url.split('#', 2)
 +        base, query = url.split('?', 2)
-+        return url if query.nil?
-+
-+        "#{base}?#{redact_form(query)}"
++        url = query.nil? ? base : "#{base}?#{redact_form(query)}"
++        # Implicit-flow tokens arrive in the fragment (#access_token=...).
++        fragment.nil? ? url : "#{url}##{redact_form(fragment)}"
 +      end
 +
 +      def name_value_entry?(node)

@@ -79,8 +79,13 @@ module InfernoPlatformTemplate
 
     # [[session_id, key], ...], newest first, as the browser sent them.
     def cookie_entries(env)
+      # The __Host- cookie can only have been set over https by this host, so it is
+      # trusted whenever present (a proxy chain can make ssl? read false). The plain name
+      # counts only over http, where a __Host- cookie cannot exist.
       request = Rack::Request.new(env)
-      raw = request.ssl? ? request.cookies[SECURE_COOKIE_NAME].to_s : request.cookies[COOKIE_NAME].to_s
+      cookies = request.cookies
+      raw = cookies[SECURE_COOKIE_NAME] || (request.ssl? ? nil : cookies[COOKIE_NAME])
+      raw = raw.to_s
       raw.split(ENTRY_SEPARATOR).filter_map do |entry|
         id, key = entry.split(':', 2)
         [id, key] if id.present? && key.present?

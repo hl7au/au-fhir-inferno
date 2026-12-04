@@ -149,10 +149,11 @@ module InfernoPlatformTemplate
         add_owner_key_to_json(res, key) if res.status == 200 && !browser_request?(req.env)
       end
 
-      # Browsers send Sec-Fetch-* on every request; scripts do not. A browser keeps the
-      # key only in the HttpOnly cookie, out of reach of page JavaScript.
+      # Browsers send Sec-Fetch-Site on every request; scripts do not (Node's fetch sends
+      # Sec-Fetch-Mode but not Sec-Fetch-Site). A browser keeps the key only in the
+      # HttpOnly cookie, out of reach of page JavaScript.
       def browser_request?(env)
-        env.key?('HTTP_SEC_FETCH_MODE') || env.key?('HTTP_SEC_FETCH_SITE')
+        env.key?('HTTP_SEC_FETCH_SITE')
       end
 
       # Scripts that create sessions over the API get the key in the response; they send
@@ -207,6 +208,9 @@ module InfernoPlatformTemplate
       # the stored secret. In a legacy session, where anyone with the ID may run, stored
       # secrets are never reused: the run gets only what this request supplies.
       def reconcile_redacted_inputs(req, session_id, level)
+        # Legacy: clear first, whatever shape the inputs take.
+        clear_stored_secrets(session_id) if level == :legacy
+
         inputs = req.params[:inputs]
         return unless inputs.is_a?(Array)
 
@@ -220,8 +224,6 @@ module InfernoPlatformTemplate
           name = input[:name].to_s.downcase
           level == :owner ? restore_marked(input, stored[name]) : strip_marked(input)
         end
-
-        clear_stored_secrets(session_id) if level == :legacy
       end
 
       # Returns true when the input should be dropped.
@@ -255,6 +257,9 @@ module InfernoPlatformTemplate
       # what the request omits, leaves no way to keep a stored secret by naming it in a
       # form core ignores (another case, an unknown name).
       def clear_stored_secrets(session_id)
+        # A run in flight still needs them; core refuses this one with 409.
+        return if Inferno::Repositories::TestRuns.new.active_test_run_for_session?(session_id)
+
         redaction = SessionRedaction.new(input_types: SessionRedaction.input_types_for(session_id))
         rows = Inferno::Repositories::SessionData::Model.where(test_session_id: session_id)
         names = rows.select_map(:name).select { |name| redaction.secret_name?(name) }
@@ -317,6 +322,9 @@ module InfernoPlatformTemplate
         super
         return unless res.status == 200
 
+        # Owner and viewer get different HTML at the same URL.
+        res.headers['Cache-Control'] = 'no-store'
+        res.headers['Vary'] = 'Cookie'
         session_id = req.params[:id]
         return unless session_exists?(session_id)
         return unless SessionAccess.level(req.env, session_id) == :viewer

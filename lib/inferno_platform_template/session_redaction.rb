@@ -27,6 +27,17 @@ module InfernoPlatformTemplate
     SECRET_NAME_PATTERN =
       /secret|token|password|passwd|api[_-]?key|credential|header_value|auth|cookie|private[_-]?key|session/i
 
+    # Query and form parameter names are matched exactly, not by SECRET_NAME_PATTERN, which
+    # would also catch FHIR search parameters (author, authoredon, _page_token).
+    SECRET_PARAMS = (SECRET_FIELDS + %w[token api_key apikey key secret code auth_token session_token]).freeze
+
+    # Fields that identify things rather than carry values. The scrub leaves them alone, so
+    # a secret that happens to equal an id cannot blank the structure the client reads.
+    STRUCTURAL_FIELDS = %w[
+      id test_id test_group_id test_suite_id test_session_id test_run_id result result_id
+      created_at updated_at status name type
+    ].freeze
+
     # Inputs whose *value* names a header that carries a credential (the AU kits'
     # header_name/header_value pairs): the header with that name is redacted on recorded
     # requests.
@@ -102,6 +113,10 @@ module InfernoPlatformTemplate
     # Redacts one I/O value served raw by the results I/O route.
     def redact_io_value(name, type, value)
       collect_entry('name' => name, 'value' => value, 'type' => type)
+      if !secret_name?(name, type) && (parsed = parse_json_container(value))
+        collect(parsed)
+        return scrub(redact_tree(parsed)).to_json
+      end
       redacted = redact_entry_value(name, type, value)
       scrub(redacted.is_a?(String) ? redacted : redacted.to_json)
     end
@@ -113,7 +128,7 @@ module InfernoPlatformTemplate
     # A query or form parameter: the secret fields, or any name that looks secret
     # (token=, apikey=, api_key=, session=).
     def secret_param?(key)
-      secret_field?(key) || key.to_s.match?(SECRET_NAME_PATTERN)
+      SECRET_PARAMS.include?(key.to_s.downcase)
     end
 
     # Replaces every known secret string inside strings of `payload`.
@@ -123,7 +138,7 @@ module InfernoPlatformTemplate
         scrubbed = payload
         secrets.each { |secret| scrubbed = scrubbed.gsub(secret, MARKER) if scrubbed.include?(secret) }
         scrubbed
-      when Hash then payload.transform_values { |v| scrub(v) }
+      when Hash then payload.to_h { |k, v| [k, STRUCTURAL_FIELDS.include?(k.to_s) ? v : scrub(v)] }
       when Array then payload.map { |v| scrub(v) }
       else payload
       end
@@ -147,13 +162,26 @@ module InfernoPlatformTemplate
       when Hash
         learn_entry(node) if name_value_entry?(node)
         node.each do |key, value|
-          add_secret(value) if secret_field?(key) && !value.is_a?(Hash) && !value.is_a?(Array)
+          add_secret(value) if (secret_field?(key) || secret_param?(key)) && !value.is_a?(Hash) && !value.is_a?(Array)
           collect(value)
         end
       when Array then node.each { |v| collect(v) }
       when String
         parsed = parse_json_container(node)
-        collect(parsed) if parsed
+        parsed ? collect(parsed) : collect_params(node)
+      end
+    end
+
+    # Secret parameters in a form body or URL (query and fragment), so their copies
+    # elsewhere are scrubbed too.
+    def collect_params(text)
+      return unless text.include?('=')
+
+      text.split(/[?#&\s]/).each do |pair|
+        key, value = pair.split('=', 2)
+        add_secret(Rack::Utils.unescape(value.to_s)) if value && secret_param?(Rack::Utils.unescape(key.to_s))
+      rescue ArgumentError
+        next
       end
     end
 
@@ -193,8 +221,9 @@ module InfernoPlatformTemplate
         candidate = candidate.strip
         next if candidate.length < MIN_SCRUB_LENGTH || candidate == MARKER
 
-        # The secret as stored, and as it appears inside a URL or a form body.
-        @secrets |= [candidate, Rack::Utils.escape(candidate), ERB::Util.url_encode(candidate)].uniq
+        # The secret as stored, inside a URL or form body, and inside a JSON string.
+        @secrets |= [candidate, Rack::Utils.escape(candidate), ERB::Util.url_encode(candidate),
+                     candidate.to_json[1..-2]].uniq
       end
       # Longest first, so a whole value is replaced before a substring of it.
       @secrets.sort_by! { |s| -s.length }
@@ -224,7 +253,9 @@ module InfernoPlatformTemplate
 
     def redact_entry(entry)
       entry.to_h do |key, value|
-        if key.to_s == 'value'
+        if key.to_s == 'value' && entry['name'].to_s.casecmp('location').zero? && value.is_a?(String)
+          [key, redact_url(value)]
+        elsif key.to_s == 'value'
           [key, redact_entry_value(entry['name'], entry['type'], value)]
         else
           [key, redact_tree(value)]
@@ -244,7 +275,9 @@ module InfernoPlatformTemplate
         redacted = redact_fields(parsed)
         value.is_a?(String) ? redacted.to_json : redacted
       elsif value.is_a?(String) && (parsed = parse_json_container(value))
-        redact_tree(parsed).to_json
+        # Scrubbed before serialising: to_json escapes quotes, newlines and &<>, after which
+        # a secret holding them would no longer match.
+        scrub(redact_tree(parsed)).to_json
       else
         redact_tree(value)
       end
@@ -268,8 +301,10 @@ module InfernoPlatformTemplate
       body
     end
 
+    # name=value pairs joined by &; values may hold whitespace (a body with a stray
+    # newline or space still has to be redacted).
     def form_encoded?(body)
-      body.match?(/\A[^\s{<\[]+=[^\s]*\z/)
+      body.match?(/\A[\w.%\[\]+-]+=/)
     end
 
     def redact_form(body)
@@ -282,10 +317,11 @@ module InfernoPlatformTemplate
     def redact_url(url)
       # Credentials in the authority: https://user:pass@host/...
       url = url.sub(%r{\A([a-z][a-z0-9+.-]*://)[^/@?#]+@}i, "\\1#{MARKER}@")
+      url, fragment = url.split('#', 2)
       base, query = url.split('?', 2)
-      return url if query.nil?
-
-      "#{base}?#{redact_form(query)}"
+      url = query.nil? ? base : "#{base}?#{redact_form(query)}"
+      # Implicit-flow tokens arrive in the fragment (#access_token=...).
+      fragment.nil? ? url : "#{url}##{redact_form(fragment)}"
     end
 
     def name_value_entry?(node)

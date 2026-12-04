@@ -70,6 +70,42 @@ RSpec.describe InfernoPlatformTemplate::SessionRedaction do
       expect(io).not_to include('cs-abcdefgh')
     end
 
+    it 'scrubs a secret holding JSON-escapable characters from a JSON copy in another output' do
+      pem = "-----BEGIN KEY-----\nab\"cd&<ef>\n-----END KEY-----"
+      scrubber = described_class.new(session_data: [{ 'name' => 'private_key', 'value' => pem }])
+      dump = { 'pem' => pem }.to_json
+      out = scrubber.redact([{ 'outputs' => [{ 'name' => 'dump', 'value' => dump }] }]).to_json
+      expect(out).not_to include('ab\\"cd')
+      expect(out).not_to include('ab"cd')
+      expect(scrubber.redact_io_value('dump', 'text', dump)).not_to include('ab\\"cd')
+    end
+
+    it 'redacts a form body with internal whitespace and scrubs the secret it learnt there' do
+      out = redactor.redact([{ 'request_body' => "a=1&client_secret=form-secret-01\n&x=2 3",
+                               'response_body' => '{"error":"bad secret form-secret-01"}' }]).first
+      expect(out['request_body']).not_to include('form-secret-01')
+      expect(out['response_body']).not_to include('form-secret-01')
+    end
+
+    it 'redacts tokens in a URL fragment and an auth code in a Location header' do
+      out = redactor.redact([{ 'url' => 'https://app.example/cb#access_token=frag-token-01&state=s',
+                               'response_headers' => [{ 'name' => 'Location',
+                                                        'value' => 'https://app.example/cb?code=auth-code-01&state=s' }] }]).first
+      expect(out['url']).to eq("https://app.example/cb#access_token=#{marker}&state=s")
+      expect(out['response_headers'].first['value']).to eq("https://app.example/cb?code=#{marker}&state=s")
+    end
+
+    it 'leaves FHIR search parameters that merely contain auth or token alone' do
+      url = 'https://fhir.example.org/Observation?author=Practitioner/1&authoredon=2024&_page_token=abc'
+      expect(redactor.redact([{ 'url' => url }]).first['url']).to eq(url)
+    end
+
+    it 'never scrubs identifying fields, even when a secret equals one' do
+      scrubber = described_class.new(session_data: [{ 'name' => 'header_value', 'value' => 'au_core_v300_preview1' }])
+      out = scrubber.redact([{ 'test_suite_id' => 'au_core_v300_preview1', 'id' => 'r1' }]).first
+      expect(out['test_suite_id']).to eq('au_core_v300_preview1')
+    end
+
     it 'redacts an X-Auth style header' do
       out = redactor.redact([{ 'name' => 'X-Auth', 'value' => 'auth-value-123' }])
       expect(out.first['value']).to eq(marker)

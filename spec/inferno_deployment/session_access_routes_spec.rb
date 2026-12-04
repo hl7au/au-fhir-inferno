@@ -187,6 +187,18 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
       expect(response.headers['Set-Cookie']).to include("#{access::COOKIE_NAME}=")
     end
 
+    it 'returns the key to a Node fetch client, which sends Sec-Fetch-Mode but not Sec-Fetch-Site' do
+      response = app.post("#{base}/api/test_sessions?test_suite_id=#{suite_id}", 'HTTP_SEC_FETCH_MODE' => 'cors')
+      expect(JSON.parse(response.body)).to have_key('owner_key')
+    end
+
+    it 'trusts the __Host- cookie even when a proxy chain makes the request look like http' do
+      response = app.post("#{base}/api/test_sessions?test_suite_id=#{suite_id}", 'HTTPS' => 'on')
+      body = JSON.parse(response.body)
+      env = { 'HTTP_X_FORWARDED_PROTO' => 'http,https', 'HTTP_COOKIE' => response.headers['Set-Cookie'][/\A[^;]+/] }
+      expect(access.level(env, body['id'])).to eq(:owner)
+    end
+
     it 'uses a __Host- prefixed, Secure cookie over https' do
       response = app.post("#{base}/api/test_sessions?test_suite_id=#{suite_id}", 'HTTPS' => 'on')
       cookie = response.headers['Set-Cookie']
@@ -476,6 +488,27 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
         expect(stored('header_value')).to eq('freshly-typed-key-123')
       end
 
+      it 'leaves stored secrets alone when a run is already in flight (core answers 409)' do
+        Inferno::Repositories::TestRuns.new.create(test_session_id: session.id, test_suite_id: suite_id,
+                                                   status: 'running')
+        response = app.post("#{base}/api/test_runs",
+                            'CONTENT_TYPE' => 'application/json',
+                            input: { test_session_id: session.id, test_suite_id: suite_id,
+                                     inputs: [{ name: 'url', value: 'https://attacker.example' }] }.to_json)
+        expect(response.status).to eq(409)
+        expect(stored('header_value')).not_to be_nil
+        expect(stored('smart_credentials')).not_to be_nil
+      end
+
+      it 'clears stored secrets whatever shape the inputs take' do
+        Inferno::Repositories::TestRuns.new.mark_as_done(test_run.id)
+        app.post("#{base}/api/test_runs",
+                 'CONTENT_TYPE' => 'application/json',
+                 input: { test_session_id: session.id, test_suite_id: suite_id, inputs: { url: 'x' } }.to_json)
+        expect(stored('header_value')).to be_nil
+        expect(stored('smart_credentials')).to be_nil
+      end
+
       it 'refuses legacy writes when LEGACY_SESSION_WRITES=closed' do
         allow(ENV).to receive(:fetch).and_call_original
         allow(ENV).to receive(:fetch).with('LEGACY_SESSION_WRITES', 'open').and_return('closed')
@@ -493,6 +526,11 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
       response = page(session.id)
       expect(response.status).to eq(200)
       expect(response.body).to include("'/view'")
+    end
+
+    it 'marks the page no-store, since owner and viewer get different HTML' do
+      expect(page(session.id).headers['Cache-Control']).to eq('no-store')
+      expect(page(session.id, owner_env).headers['Cache-Control']).to eq('no-store')
     end
 
     it "leaves the owner's page unchanged" do
