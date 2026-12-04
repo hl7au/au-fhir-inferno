@@ -42,6 +42,8 @@ module InfernoPlatformTemplate
     # Base classes, not routes.
     NOT_ROUTES = ["#{C}::Controller"].freeze
 
+    CROSS_SITE_BODY = { error: 'Cross-site requests cannot change a test session.' }.to_json.freeze
+
     FORBIDDEN_BODY = {
       error: 'Only the session owner can change this test session. ' \
              'Create your own session to run tests.'
@@ -99,8 +101,18 @@ module InfernoPlatformTemplate
       end
 
       def session_exists?(test_session_id)
-        test_session_id.present? &&
-          !Inferno::Repositories::TestSessions::Model.where(id: test_session_id.to_s).empty?
+        test_session_id.is_a?(String) && test_session_id != '' &&
+          !Inferno::Repositories::TestSessions::Model.where(id: test_session_id).empty?
+      end
+
+      # A session ID from a JSON body can be any JSON value. inferno_core passes it to
+      # Sequel, which reads an array as `id IN (...)` and finds the session, so anything
+      # but a string would slip past a lookup that does not match core's. Refuse it.
+      def require_string_id!(res, test_session_id)
+        return if test_session_id.nil? || test_session_id.is_a?(String)
+
+        res.format = :json
+        halt 400, { error: 'test_session_id must be a string' }.to_json
       end
     end
 
@@ -133,7 +145,13 @@ module InfernoPlatformTemplate
       def finish_create(req, res, session_id)
         key = SessionAccess.mint!(session_id)
         SessionAccess.remember_in_cookie(req.env, res, session_id, key)
-        add_owner_key_to_json(res, key) if res.status == 200
+        add_owner_key_to_json(res, key) if res.status == 200 && !browser_request?(req.env)
+      end
+
+      # Browsers send Sec-Fetch-* on every request; scripts do not. A browser keeps the
+      # key only in the HttpOnly cookie, out of reach of page JavaScript.
+      def browser_request?(env)
+        env.key?('HTTP_SEC_FETCH_MODE') || env.key?('HTTP_SEC_FETCH_SITE')
       end
 
       # Scripts that create sessions over the API get the key in the response; they send
@@ -150,16 +168,31 @@ module InfernoPlatformTemplate
     module Write
       def handle(req, res)
         session_id = target_session_id(req)
+        require_string_id!(res, session_id)
         return super unless session_exists?(session_id)
 
+        res.format = :json
+        halt 403, CROSS_SITE_BODY if cross_site?(req.env)
         level = SessionAccess.level(req.env, session_id)
-        unless SessionAccess.write_allowed?(level)
-          res.format = :json
-          halt 403, FORBIDDEN_BODY
-        end
+        halt 403, FORBIDDEN_BODY unless SessionAccess.write_allowed?(level)
 
         reconcile_redacted_inputs(req, session_id, level) if self.class.name.end_with?('TestRuns::Create')
         super
+      end
+
+      # CSRF. The SameSite=Lax cookie already stays off cross-site writes, but a sibling
+      # origin on the same site (another *.hl7.org.au host, a preview) counts as
+      # same-site and could post a form-encoded run. A browser says where a request came
+      # from in Sec-Fetch-Site and Origin; anything but this origin is refused. Scripts
+      # send neither and are unaffected.
+      def cross_site?(env)
+        fetch_site = env['HTTP_SEC_FETCH_SITE']
+        return true if fetch_site && !%w[same-origin none].include?(fetch_site)
+
+        origin = env['HTTP_ORIGIN']
+        return false if origin.nil? || origin.empty?
+
+        origin != Rack::Request.new(env).base_url
       end
 
       # A client that loaded redacted values can send "[REDACTED]" back. An owner keeps
@@ -173,13 +206,14 @@ module InfernoPlatformTemplate
           .select_hash(:name, :value)
 
         inputs.reject! do |input|
+          next true unless input.is_a?(Hash)
           next false unless SessionRedaction.marker?(input[:value])
 
           name = input[:name].to_s.downcase
           level == :owner ? restore_marked(input, stored[name]) : strip_marked(input)
         end
 
-        clear_unsupplied_secrets(session_id, inputs) if level == :legacy
+        clear_stored_secrets(session_id) if level == :legacy
       end
 
       # Returns true when the input should be dropped.
@@ -208,13 +242,14 @@ module InfernoPlatformTemplate
         false
       end
 
-      def clear_unsupplied_secrets(session_id, inputs)
+      # Every stored secret goes before the run; inferno_core's persist_inputs then saves
+      # whatever this request really supplies. Clearing unconditionally, rather than only
+      # what the request omits, leaves no way to keep a stored secret by naming it in a
+      # form core ignores (another case, an unknown name).
+      def clear_stored_secrets(session_id)
         redaction = SessionRedaction.new(input_types: SessionRedaction.input_types_for(session_id))
-        supplied = inputs.map { |input| input[:name].to_s.downcase }
-        rows = Inferno::Repositories::SessionData::Model.where(test_session_id: session_id.to_s)
-        names = rows.select_map(:name).reject { |name| supplied.include?(name) }.select do |name|
-          redaction.secret_name?(name)
-        end
+        rows = Inferno::Repositories::SessionData::Model.where(test_session_id: session_id)
+        names = rows.select_map(:name).select { |name| redaction.secret_name?(name) }
         rows.where(name: names).delete if names.any?
       end
 
@@ -231,10 +266,16 @@ module InfernoPlatformTemplate
     module Read
       def handle(req, res)
         session_id = target_session_id(req)
+        require_string_id!(res, session_id)
         super
+        return unless res.status == 200
+
+        # Owner and viewer get different bodies at the same URL: no shared cache may
+        # serve one to the other.
+        res.headers['Cache-Control'] = 'no-store'
+        res.headers['Vary'] = 'Cookie, X-Inferno-Session-Key'
         return unless session_exists?(session_id)
         return if SessionAccess.level(req.env, session_id) == :owner
-        return unless res.status == 200
 
         redact_response(req, res, session_id)
       end
@@ -304,7 +345,6 @@ module InfernoPlatformTemplate
         status, = response
         elapsed = end_time - start_time
         logger.info("#{status} in #{elapsed.in_milliseconds} ms")
-        logger.info("#{exception.class}: #{exception.message}") if exception
       end
     end
   end

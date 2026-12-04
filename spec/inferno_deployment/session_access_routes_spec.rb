@@ -135,6 +135,26 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
       routed = described_class.controller_classes.map(&:name)
       expect(described_class::POLICIES.keys).to match_array(routed)
     end
+
+    # The constant walk above only sees classes under Inferno::Web::Controllers. This
+    # reads the router itself: every controller it routes to has a policy, and every
+    # other route is one of the known lambdas that serve no session data.
+    it "matches inferno_core's router" do
+      source = File.read(File.join(Gem.loaded_specs['inferno_core'].full_gem_path, 'lib/inferno/apps/web/router.rb'))
+      routed = source.scan(/to: (Inferno::Web::Controllers::[\w:]+)/).flatten.uniq
+      expect(routed - described_class::POLICIES.keys).to eq([])
+
+      # Inline (lambda) routes: version, root, JWKS, suite and test-kit landing pages.
+      # All are GETs of static or public data; none takes a session ID.
+      lambda_routes = source.scan(/^\s*(get|post|put|delete) ([^,]+),\s*to: (?:lambda|->|CLIENT_PAGE_RESPONSE)/m)
+                            .map { |verb, path| "#{verb} #{path}" }
+      expect(lambda_routes).to contain_exactly("get '/version'", "get '/'", "get '/jwks.json'", 'get suite_path',
+                                               'get "/#{test_kit.url_fragment}"', "get '/'")
+      # Every write verb goes to a classified controller.
+      writes = source.scan(/^\s*(?:post|put|delete) [^\n]*\n?[^\n]*to: ([\w:]+)/).flatten
+      expect(writes.size).to eq(6)
+      expect(writes).to all(start_with('Inferno::Web::Controllers::'))
+    end
   end
 
   describe 'session creation' do
@@ -157,6 +177,29 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
       expect(cookie).to match(/samesite=lax/i)
       expect(cookie).to include('path=/')
       expect(access.level(cookie_for(body['id'], key), body['id'])).to eq(:owner)
+    end
+
+    it 'keeps the key out of the response body for a browser (cookie only)' do
+      response = app.post("#{base}/api/test_sessions?test_suite_id=#{suite_id}",
+                          'HTTP_SEC_FETCH_MODE' => 'cors', 'HTTP_SEC_FETCH_SITE' => 'same-origin')
+      expect(response.status).to eq(200)
+      expect(JSON.parse(response.body)).not_to have_key('owner_key')
+      expect(response.headers['Set-Cookie']).to include("#{access::COOKIE_NAME}=")
+    end
+
+    it 'uses a __Host- prefixed, Secure cookie over https' do
+      response = app.post("#{base}/api/test_sessions?test_suite_id=#{suite_id}", 'HTTPS' => 'on')
+      cookie = response.headers['Set-Cookie']
+      expect(cookie).to start_with("#{access::SECURE_COOKIE_NAME}=")
+      expect(cookie).to match(/; secure/i)
+
+      body = JSON.parse(response.body)
+      env = { 'HTTPS' => 'on', 'HTTP_COOKIE' => cookie[/\A[^;]+/] }
+      expect(access.level(env, body['id'])).to eq(:owner)
+      # A plain-named cookie, as a sibling subdomain could set, is ignored over https.
+      plain = { 'HTTPS' => 'on',
+                'HTTP_COOKIE' => "#{access::COOKIE_NAME}=#{Rack::Utils.escape("#{body['id']}:#{body['owner_key']}")}" }
+      expect(access.level(plain, body['id'])).to eq(:viewer)
     end
 
     it 'mints an owner key on the session form POST and sets the cookie on the redirect' do
@@ -230,6 +273,16 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
     it 'returns the owner every secret unchanged (header)' do
       response = app.get(routes['session_data'], 'HTTP_X_INFERNO_SESSION_KEY' => owner_key)
       expect(response.body).to include(secrets[:client_secret], secrets[:header_value])
+    end
+
+    it 'marks every read response no-store, for owner and viewer alike' do
+      routes.each do |label, path|
+        [{}, owner_env].each do |env|
+          response = app.get(path, env)
+          expect(response.headers['Cache-Control']).to eq('no-store'), label
+          expect(response.headers['Vary']).to include('Cookie'), label
+        end
+      end
     end
 
     it 'gives a viewer every read route with no secret in it' do
@@ -348,6 +401,37 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
       expect(creds['client_id']).to eq('edited-client')
     end
 
+    it 'refuses a session ID that is not a string (array IDs would match by IN)' do
+      Inferno::Repositories::TestRuns.new.mark_as_done(test_run.id)
+      response = app.post("#{base}/api/test_runs",
+                          'CONTENT_TYPE' => 'application/json',
+                          input: { test_session_id: [session.id], test_suite_id: suite_id,
+                                   inputs: [{ name: 'url', value: 'https://attacker.example' },
+                                            { name: 'patient_ids', value: 'p1' }] }.to_json)
+
+      expect(response.status).to eq(400)
+      expect(stored('url')).to eq('https://fhir.example.org')
+      expect(Inferno::Jobs).not_to have_received(:perform)
+      expect(Inferno::Repositories::TestRuns::Model.where(test_session_id: session.id).count).to eq(1)
+    end
+
+    it "refuses the owner's own browser when the request comes from another origin (CSRF)" do
+      expect(start_run(owner_env.merge('HTTP_SEC_FETCH_SITE' => 'same-site')).status).to eq(403)
+      expect(start_run(owner_env.merge('HTTP_ORIGIN' => 'https://other.hl7.org.au')).status).to eq(403)
+      form = app.post("#{base}/api/test_runs",
+                      owner_env.merge('CONTENT_TYPE' => 'application/x-www-form-urlencoded',
+                                      'HTTP_SEC_FETCH_SITE' => 'cross-site',
+                                      input: "test_session_id=#{session.id}&inputs[][name]=url" \
+                                             '&inputs[][value]=https://attacker.example'))
+      expect(form.status).to eq(403)
+      expect(stored('url')).to eq('https://fhir.example.org')
+    end
+
+    it 'accepts the owner from the same origin' do
+      same = owner_env.merge('HTTP_SEC_FETCH_SITE' => 'same-origin', 'HTTP_ORIGIN' => 'http://example.org')
+      expect(start_run(same).status).to eq(200)
+    end
+
     context 'with a legacy session' do
       let(:seeded) { seed_session(owned: false) }
 
@@ -372,6 +456,13 @@ RSpec.describe InfernoPlatformTemplate::SessionAccessPatch do
         expect(stored('smart_credentials')).to be_nil
         expect(stored('header_value')).to be_nil
         expect(stored('header_name')).to eq('X-Vendor-Key')
+      end
+
+      it 'clears stored secrets even when the request names them in another case' do
+        run = start_run(inputs: [{ name: 'SMART_CREDENTIALS', value: 'x' }, { name: 'HEADER_VALUE', value: 'x' }])
+        expect(run.status).to eq(200)
+        expect(stored('smart_credentials')).to be_nil
+        expect(stored('header_value')).to be_nil
       end
 
       it 'keeps secrets the requester types in for this run' do

@@ -1,3 +1,4 @@
+require 'erb'
 require 'json'
 require 'rack'
 
@@ -24,7 +25,7 @@ module InfernoPlatformTemplate
     ].freeze
 
     SECRET_NAME_PATTERN =
-      /secret|token|password|passwd|api[_-]?key|credential|header_value|authorization|cookie|private[_-]?key/i
+      /secret|token|password|passwd|api[_-]?key|credential|header_value|auth|cookie|private[_-]?key|session/i
 
     # Inputs whose *value* names a header that carries a credential (the AU kits'
     # header_name/header_value pairs): the header with that name is redacted on recorded
@@ -105,6 +106,16 @@ module InfernoPlatformTemplate
       scrub(redacted.is_a?(String) ? redacted : redacted.to_json)
     end
 
+    def secret_field?(key)
+      SECRET_FIELDS.include?(key.to_s.downcase)
+    end
+
+    # A query or form parameter: the secret fields, or any name that looks secret
+    # (token=, apikey=, api_key=, session=).
+    def secret_param?(key)
+      secret_field?(key) || key.to_s.match?(SECRET_NAME_PATTERN)
+    end
+
     # Replaces every known secret string inside strings of `payload`.
     def scrub(payload)
       case payload
@@ -136,11 +147,13 @@ module InfernoPlatformTemplate
       when Hash
         learn_entry(node) if name_value_entry?(node)
         node.each do |key, value|
-          add_secret(value) if SECRET_FIELDS.include?(key.to_s) && !value.is_a?(Hash) && !value.is_a?(Array)
+          add_secret(value) if secret_field?(key) && !value.is_a?(Hash) && !value.is_a?(Array)
           collect(value)
         end
       when Array then node.each { |v| collect(v) }
-      when String then collect(parse_json_object(node)) if json_object_string?(node)
+      when String
+        parsed = parse_json_container(node)
+        collect(parsed) if parsed
       end
     end
 
@@ -149,10 +162,11 @@ module InfernoPlatformTemplate
       value = entry['value']
       return unless secret_name?(name, entry['type'])
 
-      if (parsed = structured(value))
+      parsed = structured(value)
+      if parsed.is_a?(Hash)
         collect_fields(parsed)
       else
-        add_secret(value)
+        add_secret(value.is_a?(String) ? value : value.to_json)
       end
     end
 
@@ -160,7 +174,7 @@ module InfernoPlatformTemplate
       case node
       when Hash
         node.each do |key, value|
-          if SECRET_FIELDS.include?(key.to_s)
+          if secret_field?(key)
             value.is_a?(String) ? add_secret(value) : add_secret(value.to_json)
           end
           collect_fields(value)
@@ -179,7 +193,8 @@ module InfernoPlatformTemplate
         candidate = candidate.strip
         next if candidate.length < MIN_SCRUB_LENGTH || candidate == MARKER
 
-        @secrets |= [candidate]
+        # The secret as stored, and as it appears inside a URL or a form body.
+        @secrets |= [candidate, Rack::Utils.escape(candidate), ERB::Util.url_encode(candidate)].uniq
       end
       # Longest first, so a whole value is replaced before a substring of it.
       @secrets.sort_by! { |s| -s.length }
@@ -192,7 +207,7 @@ module InfernoPlatformTemplate
 
         node.to_h do |key, value|
           key_s = key.to_s
-          if SECRET_FIELDS.include?(key_s) && !value.nil?
+          if secret_field?(key_s) && !value.nil?
             [key, MARKER]
           elsif %w[request_body response_body].include?(key_s) && value.is_a?(String)
             [key, redact_body(value)]
@@ -221,13 +236,15 @@ module InfernoPlatformTemplate
       return value if value.nil?
 
       if secret_name?(name, type)
+        # A credential object keeps its shape (the client parses it); anything else
+        # secret is replaced whole.
         parsed = structured(value)
-        return MARKER if parsed.nil?
+        return MARKER unless parsed.is_a?(Hash)
 
         redacted = redact_fields(parsed)
         value.is_a?(String) ? redacted.to_json : redacted
-      elsif value.is_a?(String) && json_object_string?(value)
-        redact_tree(parse_json_object(value)).to_json
+      elsif value.is_a?(String) && (parsed = parse_json_container(value))
+        redact_tree(parsed).to_json
       else
         redact_tree(value)
       end
@@ -236,37 +253,35 @@ module InfernoPlatformTemplate
     def redact_fields(node)
       case node
       when Hash
-        node.to_h { |k, v| [k, SECRET_FIELDS.include?(k.to_s) && !v.nil? ? MARKER : redact_fields(v)] }
+        node.to_h { |k, v| [k, secret_field?(k) && !v.nil? ? MARKER : redact_fields(v)] }
       when Array then node.map { |v| redact_fields(v) }
       else node
       end
     end
 
     def redact_body(body)
-      if json_object_string?(body) || body.lstrip.start_with?('[')
-        begin
-          return redact_tree(JSON.parse(body)).to_json
-        rescue JSON::ParserError
-          # fall through: not JSON after all
-        end
+      if (parsed = parse_json_container(body))
+        return redact_tree(parsed).to_json
       end
-      return redact_form(body) if form_encoded?(body)
+      return redact_form(body.strip) if form_encoded?(body.strip)
 
       body
     end
 
     def form_encoded?(body)
-      body.match?(/\A[^\s{<\[]+=[^\s]*\z/) && body.include?('=')
+      body.match?(/\A[^\s{<\[]+=[^\s]*\z/)
     end
 
     def redact_form(body)
       body.split('&').map do |pair|
         key, = pair.split('=', 2)
-        SECRET_FIELDS.include?(Rack::Utils.unescape(key.to_s)) ? "#{key}=#{MARKER}" : pair
+        secret_param?(Rack::Utils.unescape(key.to_s)) ? "#{key}=#{MARKER}" : pair
       end.join('&')
     end
 
     def redact_url(url)
+      # Credentials in the authority: https://user:pass@host/...
+      url = url.sub(%r{\A([a-z][a-z0-9+.-]*://)[^/@?#]+@}i, "\\1#{MARKER}@")
       base, query = url.split('?', 2)
       return url if query.nil?
 
@@ -278,19 +293,17 @@ module InfernoPlatformTemplate
     end
 
     def structured(value)
-      return value if value.is_a?(Hash)
-      return parse_json_object(value) if value.is_a?(String) && json_object_string?(value)
+      return value if value.is_a?(Hash) || value.is_a?(Array)
+      return parse_json_container(value) if value.is_a?(String)
 
       nil
     end
 
-    def json_object_string?(value)
-      value.lstrip.start_with?('{') && !parse_json_object(value).nil?
-    end
+    def parse_json_container(value)
+      return nil unless value.lstrip.start_with?('{', '[')
 
-    def parse_json_object(value)
       parsed = JSON.parse(value)
-      parsed.is_a?(Hash) ? parsed : nil
+      parsed.is_a?(Hash) || parsed.is_a?(Array) ? parsed : nil
     rescue JSON::ParserError
       nil
     end

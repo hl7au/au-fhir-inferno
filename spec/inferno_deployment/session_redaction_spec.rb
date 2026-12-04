@@ -41,6 +41,41 @@ RSpec.describe InfernoPlatformTemplate::SessionRedaction do
     expect(redactor.redact(payload)).to eq(payload)
   end
 
+  describe 'shapes found in the adversarial review' do
+    let(:redactor) { described_class.new }
+
+    it 'redacts a form body with a trailing newline' do
+      body = redactor.redact([{ 'request_body' => "grant_type=client_credentials&client_secret=s3cr3t-value\n" }])
+      expect(body.first['request_body']).to eq("grant_type=client_credentials&client_secret=#{marker}")
+    end
+
+    it 'redacts secret-looking query parameters and URL userinfo' do
+      url = redactor.redact([{ 'url' => 'https://user:pa55word@fhir.example.org/Patient?token=t0k&apikey=k&_id=1' }])
+      expect(url.first['url']).to eq("https://#{marker}@fhir.example.org/Patient?token=#{marker}&apikey=#{marker}&_id=1")
+    end
+
+    it 'scrubs URL-encoded copies of a known secret' do
+      scrubber = described_class.new(session_data: [{ 'name' => 'header_value', 'value' => 'abc+/=secret-123' }])
+      out = scrubber.redact({ 'url' => 'https://x.example/cb?state=abc%2B%2F%3Dsecret-123' })
+      expect(out['url']).not_to include('abc%2B%2F%3Dsecret-123')
+    end
+
+    it 'matches secret keys whatever their case' do
+      out = redactor.redact([{ 'response_body' => '{"Access_Token":"tok-abcdefgh","expires_in":60}' }])
+      expect(JSON.parse(out.first['response_body'])).to eq('Access_Token' => marker, 'expires_in' => 60)
+    end
+
+    it 'redacts secret fields inside a top-level JSON array value' do
+      io = redactor.redact_io_value('bundle', 'textarea', '[{"client_secret":"cs-abcdefgh"}]')
+      expect(io).not_to include('cs-abcdefgh')
+    end
+
+    it 'redacts an X-Auth style header' do
+      out = redactor.redact([{ 'name' => 'X-Auth', 'value' => 'auth-value-123' }])
+      expect(out.first['value']).to eq(marker)
+    end
+  end
+
   it 'recognises the marker inside strings, hashes and arrays' do
     expect(described_class.marker?(marker)).to be(true)
     expect(described_class.marker?({ 'a' => marker })).to be(true)

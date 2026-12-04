@@ -84,17 +84,26 @@ opt-in setting for deployments that do not need it; it is listed in the upstream
 - On `POST /api/test_sessions` and the session form `POST /:test_suite_id`, the server
   generates `SecureRandom.urlsafe_base64(32)` (256 bits), stores
   `SHA-256(key)` in the platform table `session_owners`, and sets the cookie
-  `inferno_session_keys`: `HttpOnly; SameSite=Lax; Path=/; Secure` (Secure when the
-  request arrived over https), lifetime 70 days (the retention window plus a margin). The
+  `__Host-inferno_session_keys` over https (`HttpOnly; Secure; SameSite=Lax; Path=/`; the
+  `__Host-` prefix stops a sibling subdomain from planting or overwriting it), or
+  `inferno_session_keys` without the prefix and `Secure` over plain http, lifetime 70 days (the retention window plus a margin). The
   value holds `<session_id>:<key>` entries joined by `|`, newest first, capped at 60
   entries (about 3.4 kB). A browser that creates a 61st session drops ownership of its
   oldest one in that browser.
-- The create API response also carries `owner_key`, for scripts (`scripts/psinferno.py`)
-  and CI. They send it back as `X-Inferno-Session-Key: <key>`.
+- The create API response also carries `owner_key`, for scripts (`scripts/psinferno.py`,
+  aehrc/sparked-status) and CI. They send it back as `X-Inferno-Session-Key: <key>`. A
+  browser request (one carrying `Sec-Fetch-*`) gets the cookie only, so page JavaScript
+  never sees the key.
 - A request is the owner of session S when either the header or a cookie entry for S
   hashes to S's stored digest (constant-time compare). Nothing else confers ownership.
-- `SameSite=Lax` keeps the cookie off cross-site `POST`/`PUT`/`DELETE`, which is the CSRF
-  guard for the write routes. The header is never sent by a browser on its own.
+- CSRF: `SameSite=Lax` keeps the cookie off cross-site `POST`/`PUT`/`DELETE`, but a
+  sibling origin on the same site (another `*.hl7.org.au` host, a preview) counts as
+  same-site, and the write routes accept form-encoded bodies, which need no preflight. So
+  a write is also refused when the browser says it came from elsewhere: `Sec-Fetch-Site`
+  other than `same-origin`/`none`, or an `Origin` other than this one. Scripts send
+  neither header.
+- A session ID that is not a string (a JSON array, say) is refused with 400: inferno_core
+  hands it to Sequel, which reads an array as `id IN (...)` and would find the session.
 
 ### Access levels
 
@@ -120,9 +129,15 @@ opt-in setting for deployments that do not need it; it is listed in the upstream
 | `PUT .../session_data/apply_preset` | allowed | 403 | allowed |
 | `/api/test_suites/*`, `/api/requirements/*`, `/api/version` | open (not session data) | open | open |
 
-The spec `spec/inferno_deployment/session_access_routes_spec.rb` enumerates every
-controller class inferno_core registers and fails if one has no policy, so an inferno_core
-upgrade that adds a route cannot slip through unclassified.
+Read responses carry `Cache-Control: no-store` and `Vary: Cookie, X-Inferno-Session-Key`
+for everyone: owner and viewer get different bodies at the same URL.
+
+`SessionAccessPatch.apply!` raises at boot if inferno_core has a controller with no
+policy, and `spec/inferno_deployment/session_access_routes_spec.rb` checks the policy
+table against both the controller classes and inferno_core's `router.rb` (every
+controller route has a policy, every inline route is a known public GET, every write verb
+goes to a controller), so an inferno_core upgrade that adds a route cannot slip through
+unclassified.
 
 ### What is redacted
 
@@ -135,18 +150,22 @@ web client still parses OAuth/auth inputs.
    and `code_verifier`. The other fields (`token_url`, `client_id`, `requested_scopes`,
    expiry) stay visible.
 2. **Secret-named inputs**: any input whose name matches
-   `secret|token|password|passwd|api_key|apikey|credential|header_value|authorization|cookie|private_key`
+   `secret|token|password|passwd|api_key|apikey|credential|header_value|auth|cookie|private_key|session`
    (in the AU kits: `header_value`, `bundle_url_header_value`). The whole value is
    replaced, or the fields above if the value is a JSON object.
 3. **Headers** on recorded requests: `Authorization`, `Proxy-Authorization`, `Cookie`,
    `Set-Cookie`, `X-Api-Key`, any name matching the pattern in 2, and the header named by
    the session's own `header_name`/`bundle_url_header_name` inputs.
-4. **Bodies and URLs** on recorded requests: the fields in 1 in JSON bodies, the same keys
-   in form-encoded bodies and URL query strings.
+4. **Bodies and URLs** on recorded requests: the fields in 1 (any case) in JSON bodies
+   and arrays, the fields in 1 and any secret-looking name from 2 in form-encoded bodies
+   and URL query strings, and `user:password@` in URLs.
 5. **Value scrub**: every secret string collected from 1 and 2 (the session's stored
    values and the values in the payload itself, 8 characters or longer) is replaced
-   wherever else it appears in the response, which catches a token echoed in an error
-   message, a request URL or an unexpected header.
+   wherever else it appears in the response, as stored and URL-encoded, which catches a
+   token echoed in an error message, a request URL or an unexpected header.
+
+Known limit: XML bodies are not parsed, so a secret in XML that is not also a stored
+value (layer 5) is not caught. FHIR token exchanges are JSON or form-encoded.
 
 Redaction runs only for non-owners, so the owner's responses are byte-for-byte unchanged.
 
@@ -156,8 +175,10 @@ A client that loaded redacted values can send them back. On `POST /api/test_runs
 
 - Owner: an input whose value contains `[REDACTED]` is replaced with the stored value, so
   a stale tab never overwrites a real secret with the marker.
-- Legacy: an input containing `[REDACTED]` is dropped, and every stored credential-typed
-  or secret-named value that the request did not supply afresh is cleared before the run.
+- Legacy: `[REDACTED]` fields are dropped from the input, and every stored
+  credential-typed or secret-named value is cleared before the run; inferno_core then
+  stores whatever the request really supplies. (Clearing only what the request omitted was
+  bypassable by naming an input in a case inferno_core ignores.)
   A run in a legacy session therefore uses only the secrets its requester typed in that
   run. This is what makes open writes on legacy sessions safe for secrets: a link holder
   can no longer point `url` at their own server and harvest the stored token.

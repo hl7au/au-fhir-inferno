@@ -12,6 +12,10 @@ module InfernoPlatformTemplate
   # share link carries, makes a request a viewer. See docs/session-access-control.md.
   module SessionAccess
     COOKIE_NAME = 'inferno_session_keys'.freeze
+    # Over https the cookie carries the __Host- prefix: the browser then refuses it unless
+    # it is Secure, Path=/ and set by this exact host, so a sibling subdomain cannot plant
+    # or overwrite it. Plain http (local compose) cannot use the prefix.
+    SECURE_COOKIE_NAME = "__Host-#{COOKIE_NAME}".freeze
     HEADER_ENV_KEY = 'HTTP_X_INFERNO_SESSION_KEY'.freeze
     TABLE = :session_owners
 
@@ -75,7 +79,8 @@ module InfernoPlatformTemplate
 
     # [[session_id, key], ...], newest first, as the browser sent them.
     def cookie_entries(env)
-      raw = Rack::Request.new(env).cookies[COOKIE_NAME].to_s
+      request = Rack::Request.new(env)
+      raw = request.ssl? ? request.cookies[SECURE_COOKIE_NAME].to_s : request.cookies[COOKIE_NAME].to_s
       raw.split(ENTRY_SEPARATOR).filter_map do |entry|
         id, key = entry.split(':', 2)
         [id, key] if id.present? && key.present?
@@ -89,14 +94,15 @@ module InfernoPlatformTemplate
       entries.unshift([test_session_id.to_s, key])
       value = entries.first(MAX_COOKIE_ENTRIES).map { |id, k| "#{id}:#{k}" }.join(ENTRY_SEPARATOR)
 
+      secure = Rack::Request.new(env).ssl?
       response.set_cookie(
-        COOKIE_NAME,
+        secure ? SECURE_COOKIE_NAME : COOKIE_NAME,
         value:,
         path: '/',
         max_age: COOKIE_MAX_AGE.to_s,
         httponly: true,
         same_site: :lax,
-        secure: Rack::Request.new(env).ssl?
+        secure:
       )
     end
 
