@@ -22,6 +22,10 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     }
   end
 
+  # The intake logs every outcome; keep that out of the spec output. Specs that check a
+  # line swap in their own $stderr, which this stub does not touch.
+  before { allow($stderr).to receive(:puts) }
+
   def submit(payload = report, origin: 'http://example.org', path: described_class::PATH)
     request.post(path, 'CONTENT_TYPE' => 'application/json',
                                         'HTTP_ORIGIN' => origin,
@@ -261,12 +265,35 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
       expect { submit }.to output("Feedback intake: report refused HTTP 503 (paused)\n").to_stderr
       allow(limiter).to receive(:preview_allowed?).and_return(false)
       expect { submit(report, path: described_class::PREVIEW_PATH) }
-        .to output("Feedback intake: preview refused HTTP 429\n").to_stderr
+        .to output("Feedback intake: preview refused HTTP 429 (preview limit)\n").to_stderr
     end
 
     it 'logs a Redis outage' do
       allow(limiter).to receive(:admit).and_raise(RedisClient::CannotConnectError)
-      expect { submit }.to output("Feedback intake: refused HTTP 503 (Redis unavailable)\n").to_stderr
+      expect { submit }.to output("Feedback intake: report refused HTTP 503 (Redis unavailable)\n").to_stderr
+    end
+
+    it 'logs the requests refused before the report is read' do
+      expect { submit(report, origin: 'https://evil.example') }
+        .to output("Feedback intake: report refused HTTP 403 (cross-origin)\n").to_stderr
+      expect do
+        request.post(described_class::PREVIEW_PATH, 'CONTENT_TYPE' => 'application/json',
+                                                    'HTTP_ORIGIN' => 'http://example.org', input: '{"type": ')
+      end.to output("Feedback intake: preview refused HTTP 422 (unreadable JSON)\n").to_stderr
+    end
+
+    it 'logs a GitHub failure and an unexpected error under the intake prefix' do
+      allow(issue_client).to receive(:create).and_raise(described_class::GitHubIssueClient::Failure)
+      expect { submit }.to output("Feedback intake: report refused HTTP 502 (GitHub)\n").to_stderr
+      allow(issue_client).to receive(:create).and_raise(ArgumentError, 'quotes the body: A clearer explanation.')
+      log = capture_stderr { expect(submit.status).to eq(500) }
+      expect(log).to eq("Feedback intake: report refused HTTP 500 (ArgumentError)\n")
+    end
+
+    it 'still answers 201 when the log cannot be written' do
+      allow(issue_client).to receive(:create).and_return(issue_url)
+      allow($stderr).to receive(:puts).and_raise(IOError)
+      expect(submit.status).to eq(201)
     end
 
     def capture_stderr
@@ -337,6 +364,17 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     expect(stub).to have_been_requested
     expect { described_class::GitHubIssueClient.new('t', repository: 'evil/../x/y') }.to raise_error(ArgumentError)
     expect(described_class::GitHubIssueClient.new('t').repository).to eq('hl7au/au-fhir-inferno')
+  end
+
+  it 'logs the GitHub status, and a 201 whose issue URL cannot be recognised' do
+    client = described_class::GitHubIssueClient.new('test-token')
+    stub_request(:post, 'https://api.github.com/repos/hl7au/au-fhir-inferno/issues').to_return(status: 401)
+    expect { expect { client.create(title: 'Title', body: 'Body') }.to raise_error(described_class::GitHubIssueClient::Failure) }
+      .to output("Feedback issue post failed: HTTP 401\n").to_stderr
+    stub_request(:post, 'https://api.github.com/repos/hl7au/au-fhir-inferno/issues')
+      .to_return(status: 201, body: JSON.generate(html_url: 'https://example.org/issues/1'))
+    expect { expect { client.create(title: 'Title', body: 'Body') }.to raise_error(described_class::GitHubIssueClient::Failure) }
+      .to output("Feedback issue post failed: HTTP 201 without a recognisable issue URL\n").to_stderr
   end
 
   it 'sends only title and body to the GitHub issue endpoint' do

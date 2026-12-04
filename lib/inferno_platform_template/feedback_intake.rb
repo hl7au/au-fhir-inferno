@@ -51,62 +51,67 @@ module InfernoPlatformTemplate
     private
 
     # Only the intake's own requests reach these rescues; everything else passes
-    # through call to the next app untouched.
+    # through call to the next app untouched. Every outcome logs one line (see log).
     def handle(request)
-      return json(405, error: 'Method not allowed') unless request.post?
-      return json(503, error: 'Anonymous submission is not configured here yet.') if request.path == PATH && !@issue_client
-      return json(403, error: 'Open this form on the Inferno site to submit feedback.') unless same_origin?(request)
-      return json(415, error: 'Expected JSON') unless request.media_type == 'application/json'
+      return refuse(request, 405, 'method', 'Method not allowed') unless request.post?
+      if request.path == PATH && !@issue_client
+        return refuse(request, 503, 'not configured', 'Anonymous submission is not configured here yet.')
+      end
+      unless same_origin?(request)
+        return refuse(request, 403, 'cross-origin', 'Open this form on the Inferno site to submit feedback.')
+      end
+      return refuse(request, 415, 'not JSON', 'Expected JSON') unless request.media_type == 'application/json'
 
       raw = String.new(request.body&.read(MAX_BODY_BYTES + 1).to_s, encoding: Encoding::UTF_8)
-      return json(413, error: 'Feedback is too long.') if raw.bytesize > MAX_BODY_BYTES
-      return json(422, error: 'The report could not be read.') unless raw.valid_encoding?
+      return refuse(request, 413, 'too long', 'Feedback is too long.') if raw.bytesize > MAX_BODY_BYTES
+      return refuse(request, 422, 'invalid UTF-8', 'The report could not be read.') unless raw.valid_encoding?
 
       data = JSON.parse(raw)
       report = build_report(data)
       # Rendering derives the slow feedback reference, so it runs only after a limit
       # admits the request.
       if request.path == PREVIEW_PATH
-        unless @limiter.preview_allowed?(request.ip)
-          log('preview refused', 'HTTP 429')
-          return json(429, error: TOO_MANY)
-        end
+        return refuse(request, 429, 'preview limit', TOO_MANY) unless @limiter.preview_allowed?(request.ip)
 
+        preview = render(report).slice(:title, :context, :expected, :actual, :reporter, :body)
         log('preview shown')
-        return json(200, render(report).slice(:title, :context, :expected, :actual, :reporter, :body))
+        return json(200, preview)
       end
 
-      admission = @limiter.admit(request.ip)
-      unless admission == :ok
-        log('report refused', admission == :disabled ? 'HTTP 503 (paused)' : "HTTP 429 (#{admission})")
-        return admission == :disabled ? json(503, error: PAUSED) : json(429, error: TOO_MANY)
+      case @limiter.admit(request.ip)
+      when :disabled then return refuse(request, 503, 'paused', PAUSED)
+      when :source_limited then return refuse(request, 429, 'source_limited', TOO_MANY)
+      when :global_limited then return refuse(request, 429, 'global_limited', TOO_MANY)
       end
 
       issue = render(report)
       url = @issue_client.create(title: issue[:title], body: issue[:body])
       # The private link from the public issue back to the session. Tempo keeps the
       # feedback reference for 48 hours; this line keeps the session ID for as long as
-      # the logs are retained. Inferno's own request log already carries session IDs,
-      # so it reaches no new audience.
+      # the logs are retained.
       log('report posted', url, "ref=#{FeedbackReference.for(report[:session_id]) || 'none'}",
           "session=#{report[:session_id] || 'none'}", "kind=#{report[:kind]}", "suite=#{report[:suite_id] || 'none'}")
       json(201, url: url)
-    rescue JSON::ParserError, InvalidReport => e
+    rescue JSON::ParserError
+      refuse(request, 422, 'unreadable JSON', 'The report could not be read.')
+    rescue InvalidReport => e
       # InvalidReport messages are fixed strings, never reporter text.
-      log("#{request.path == PREVIEW_PATH ? 'preview' : 'report'} refused", 'HTTP 422',
-          e.is_a?(InvalidReport) ? "(#{e.message})" : '(unreadable JSON)')
-      json(422, error: e.is_a?(InvalidReport) ? e.message : 'The report could not be read.')
+      refuse(request, 422, e.message, e.message)
     rescue RedisClient::Error
-      log('refused', 'HTTP 503 (Redis unavailable)')
-      json(503, error: 'Feedback intake is temporarily unavailable. Please try again later.')
+      refuse(request, 503, 'Redis unavailable', 'Feedback intake is temporarily unavailable. Please try again later.')
     rescue GitHubIssueClient::Failure
       # The client has already logged the GitHub status or error class.
-      json(502, error: 'The issue could not be posted. Please try again later or use GitHub directly.')
+      refuse(request, 502, 'GitHub', 'The issue could not be posted. Please try again later or use GitHub directly.')
     rescue StandardError => e
       # Fail closed on anything unexpected. Log the class only: exception messages
       # (JSON errors in particular) can quote the report body.
-      $stderr.puts "Feedback intake failed: #{e.class}"
-      json(500, error: 'The report could not be processed. Please try again later or use GitHub directly.')
+      refuse(request, 500, e.class.to_s,
+             'The report could not be processed. Please try again later or use GitHub directly.')
+    end
+
+    def refuse(request, status, reason, error)
+      log("#{request.path == PREVIEW_PATH ? 'preview' : 'report'} refused", "HTTP #{status} (#{reason})")
+      json(status, error: error)
     end
 
     # Off without a token, and while a maintainer has set the moderation switch
@@ -120,8 +125,11 @@ module InfernoPlatformTemplate
     # One line per intake outcome, so usage, refusals and pauses are visible in the
     # logs. The intake sits above Inferno's request logger, which never sees it. Only
     # fixed words and validated identifiers are logged, never the report body.
+    # A log failure must never turn a posted report into an error for the reporter.
     def log(event, *details)
       $stderr.puts ['Feedback intake:', event, *details].join(' ')
+    rescue StandardError
+      nil
     end
 
     def same_origin?(request)
@@ -402,7 +410,11 @@ module InfernoPlatformTemplate
         end
 
         url = JSON.parse(response.body)['html_url']
-        raise Failure unless url.is_a?(String) && url.match?(@issue_url)
+        unless url.is_a?(String) && url.match?(@issue_url)
+          # The issue may exist: GitHub answered 201.
+          $stderr.puts 'Feedback issue post failed: HTTP 201 without a recognisable issue URL'
+          raise Failure
+        end
 
         url
       rescue Failure

@@ -82,7 +82,10 @@ Feedback intake: report posted <issue URL> ref=<fb2-...> session=<id> kind=<resu
 so a maintainer can search Loki (`{namespace="prod-inferno"} |= "report posted"`,
 kept for 31 days) for the issue URL and open the session itself while its row
 survives. Inferno's request log already carries session IDs, so this reaches no
-new audience.
+new audience. It does add a link: anyone who can read the logs can tie an
+anonymous public issue to its session, and through the session's own request
+lines to the reporter's FHIR server. "Anonymous" on the form means no name or
+email in the public issue; it does not hide the report from maintainers.
 
 The client reads Inferno's result response, which can contain inputs, outputs,
 messages and request summaries, but keeps only allowlisted scalar fields. Test
@@ -171,12 +174,14 @@ having saved it, so check it after any Redis restart during an incident. A
 failed GitHub post logs only its HTTP status or error class
 (`Feedback issue post failed: HTTP 401` means the token expired or was revoked).
 
-The intake sits above Inferno's request logger, so it logs its own outcomes, one
-line each and never the report body: `preview shown`, `report posted`, and
-`preview refused` or `report refused` with the status and a fixed reason (the
-validation message, `source_limited`, `global_limited`, `paused` or `Redis
-unavailable`). `{namespace="prod-inferno"} |= "Feedback intake"` in Loki shows
-how the form is being used and whether reporters are hitting the limits.
+The intake sits above Inferno's request logger, so it logs its own outcomes,
+one line each and never the report body: `preview shown`, `report posted`, or
+`preview refused` / `report refused` with the status and a fixed reason (the
+validation message, `cross-origin`, `source_limited`, `global_limited`,
+`paused`, `Redis unavailable`, `GitHub`, or an exception class).
+`{namespace="prod-inferno"} |= "Feedback"` in Loki shows how the form is being
+used, whether reporters are hitting the limits, and the GitHub client's own
+`Feedback issue post failed` lines.
 
 For community visibility to mean something, maintainers should acknowledge a
 new report in the public issue, reproduce or explain the result, link any
