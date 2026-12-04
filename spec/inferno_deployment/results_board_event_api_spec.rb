@@ -485,6 +485,41 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       expect(RB::Store.new.reports.count).to eq(0)
     end
 
+    it 'lets the owning team unshare its document: content deleted, id 410, reports kept and marked' do
+      report = body(event_post(app, "#{base}/reports", { documentId: document_id, outcome: 'loaded',
+                                                         consent: { publicReport: true } }, token: reader))['report']
+      expect(body(event_get(app, "#{base}/team", token: owner))['document']).to include('id' => document_id)
+      unshare = lambda do |token, origin: ResultsBoardSupport::ORIGIN|
+        env = { 'HTTP_ORIGIN' => origin }
+        env['HTTP_AUTHORIZATION'] = "Bearer #{token}" if token
+        Rack::MockRequest.new(app).request('DELETE', "#{base}/documents/#{document_id}", env)
+      end
+      expect(unshare.call(nil).status).to eq(401)
+      expect(unshare.call(owner, origin: 'https://elsewhere.example').status).to eq(403)
+      expect(unshare.call(reader).status).to eq(404)
+      response = unshare.call(owner)
+      expect([response.status, body(response)]).to eq([200, { 'id' => document_id, 'status' => 'withdrawn' }])
+
+      stored = RB::Store.new.documents.where(public_id: document_id).first
+      expect(stored).to include(status: 'withdrawn', content_json: '', size_bytes: 0)
+      expect(every_board_row.to_s).not_to include(ResultsBoardEventSupport::DOC_MARKER)
+      gone = event_get(app, "/board/fhir/Bundle/#{document_id}", token: reader)
+      expect([gone.status, body(gone)['resourceType']]).to eq([410, 'OperationOutcome'])
+      expect(body(event_get(app, "#{base}/exchange"))['documents']).to be_empty
+      expect(body(event_get(app, "#{base}/reports/#{report['id']}"))).to include('documentStatus' => 'withdrawn')
+      expect(body(event_get(app, "#{base}/team", token: owner))['document']).to be_nil
+    end
+
+    it 'deletes a superseded document\'s content at supersede time, and its id answers 410' do
+      first = document_id
+      second = body(submit(event_session(body: JSON.generate(test_document(marker: 'Second marker'))), owner,
+                           share: true, synthetic: true))['document']['id']
+      expect(event_get(app, "/board/fhir/Bundle/#{first}", token: reader).status).to eq(410)
+      expect(event_get(app, "/board/fhir/Bundle/#{second}", token: reader).status).to eq(200)
+      expect(RB::Store.new.documents.where(public_id: first).get(:content_json)).to eq('')
+      expect(every_board_row.to_s).not_to include(ResultsBoardEventSupport::DOC_MARKER)
+    end
+
     it 'rejects every write once the event is archived' do
       document_id
       archived = event_middleware(event_config(archived: true))

@@ -458,9 +458,11 @@
     show('exchange-empty', container.children.length === 0);
     show('report-form', event.submissionsOpen === true && container.children.length > 0);
     show('report-delete-form', event.state !== 'archived');
+    show('unshare-form', event.state !== 'archived');
 
     $('report-form').addEventListener('submit', (submitEvent) => sendReport(submitEvent, event));
     $('report-delete-form').addEventListener('submit', (submitEvent) => deleteReport(submitEvent, event));
+    $('unshare-form').addEventListener('submit', (submitEvent) => unshareDocument(submitEvent, event));
   }
 
   function readImage(file) {
@@ -532,6 +534,30 @@
       location.reload();
     } catch (error) {
       status.textContent = error.message || 'The report could not be deleted. Please try again.';
+    }
+  }
+
+  // The team's own shared document is found from its token, then deleted.
+  async function unshareDocument(submitEvent, event) {
+    submitEvent.preventDefault();
+    const status = $('unshare-status');
+    const token = exchangeToken();
+    if (!token) {
+      status.textContent = 'Enter your team token at the top of the page.';
+      return;
+    }
+    status.textContent = 'Unsharing…';
+    const headers = { Authorization: 'Bearer ' + token };
+    try {
+      const team = await getJson(api(event.id, '/team'), { headers });
+      if (!team.ok) throw new Error(team.data?.error || 'That team token is not registered for this event.');
+      const id = str(team.data?.document?.id);
+      if (!PUBLIC_ID.test(id)) throw new Error('Your team has no shared document in this event.');
+      const { ok, data } = await getJson(api(event.id, '/documents/' + encodeURIComponent(id)), { method: 'DELETE', headers });
+      if (!ok) throw new Error(data?.error || 'The document could not be unshared.');
+      location.reload();
+    } catch (error) {
+      status.textContent = error.message || 'The document could not be unshared. Please try again.';
     }
   }
 

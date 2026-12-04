@@ -13,6 +13,7 @@
 #   POST   /board/api/events/:event/reports               report on a document (bearer)
 #   GET    /board/api/events/:event/reports/:id           one report
 #   DELETE /board/api/events/:event/reports/:id           delete your own report (bearer)
+#   DELETE /board/api/events/:event/documents/:id         unshare your own document (bearer)
 #   GET    /board/api/events/:event/reports/:id/screenshot
 #   GET    /board/fhir/Bundle/:id                         a shared document (bearer of a team in the event)
 #   GET    /board/fhir/DocumentReference/:id              a report as FHIR
@@ -115,6 +116,7 @@ module InfernoPlatformTemplate
 
           method_not_allowed
         when %r{\A/reports/([^/]+)/screenshot\z} then get ? screenshot(event, Regexp.last_match(1)) : method_not_allowed
+        when %r{\A/documents/([^/]+)\z} then request.delete? ? unshare(request, event, Regexp.last_match(1)) : method_not_allowed
         else json(404, error: 'Not found')
         end
       end
@@ -186,7 +188,9 @@ module InfernoPlatformTemplate
         return json(401, error: NO_TOKEN) if token.nil?
 
         team = @store.authenticate_team(event.id, token)
+        shared = @store.team_shared_document(team[:id])
         json(200, team: Presenter.team_private(team),
+                  document: shared && { id: shared[:public_id], sharedAt: Presenter.iso(shared[:shared_at]) },
                   attempts: @store.team_attempts(team[:id]).map { |row| Presenter.attempt(row) },
                   standing: standing_for(event, team, practice_board?(event)))
       rescue Store::Forbidden => e
@@ -208,6 +212,11 @@ module InfernoPlatformTemplate
         return fhir(401, FhirMapper.operation_outcome('login', NO_TOKEN)) if token.nil?
 
         @store.authenticate_team(event.id, token)
+        unless document[:status] == 'shared'
+          why = document[:status] == 'superseded' ? 'replaced by a later share from its team' : 'unshared by its team'
+          return fhir(410, FhirMapper.operation_outcome('deleted', "This document was #{why}; its content is deleted."))
+        end
+
         [200, FHIR_HEADERS.dup, [document[:content_json]]]
       rescue Store::Forbidden => e
         fhir(403, FhirMapper.operation_outcome('forbidden', e.message))
@@ -386,6 +395,30 @@ module InfernoPlatformTemplate
         team = @store.authenticate_team(event.id, token)
         @store.delete_report(id, team[:id])
         json(200, id: id, deleted: true)
+      rescue Store::NotFound => e
+        json(404, error: e.message)
+      rescue Store::Forbidden => e
+        json(403, error: e.message)
+      rescue RedisClient::Error
+        json(503, error: Middleware::UNAVAILABLE)
+      end
+
+      # A team unshares its own document: the content is deleted and the row kept as a
+      # tombstone, so reports on it still say it was withdrawn.
+      def unshare(request, event, id)
+        return json(403, error: 'Unshare documents from the exchange page on this Inferno site.') unless same_origin?(request)
+        return json(404, error: 'No such document.') unless id.match?(PUBLIC_ID)
+
+        token = bearer(request)
+        return json(401, error: NO_TOKEN) if token.nil?
+
+        limited = limit(@limiter.admit_withdraw(request.ip))
+        return limited if limited
+        return json(409, error: ARCHIVED) if event.archived
+
+        team = @store.authenticate_team(event.id, token)
+        row = @store.unshare_document(id, team[:id])
+        json(200, id: row[:public_id], status: row[:status])
       rescue Store::NotFound => e
         json(404, error: e.message)
       rescue Store::Forbidden => e

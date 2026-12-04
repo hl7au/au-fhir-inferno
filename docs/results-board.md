@@ -194,7 +194,7 @@ Reads (public unless noted, `Cache-Control: no-store`):
 - `GET /board/api/events/:event/reports[?document=<id>]`, `GET .../reports/:id`
 - `GET /board/api/events/:event/reports/:id/screenshot`: the stored bytes with the detected type, `X-Content-Type-Options: nosniff`, `Content-Disposition: inline; filename="report-screenshot.png"` (or `.jpg`) and `Content-Security-Policy: default-src 'none'`
 - `GET /board/api/events/:event/team` with the team token: the team, its attempt history and standing
-- `GET /board/fhir/Bundle/:id`: a shared document, `application/fhir+json`. Needs the token of a team registered in the same event, and is refused once the event is archived (the archive has its own copy). There is no anonymous read, even behind the VPN: the design makes the exchange registration-gated, and a document is FHIR content
+- `GET /board/fhir/Bundle/:id`: a shared document, `application/fhir+json`. Needs the token of a team registered in the same event, and is refused once the event is archived (the archive has its own copy). There is no anonymous read, even behind the VPN: the design makes the exchange registration-gated, and a document is FHIR content. A superseded or unshared document answers 410
 - `GET /board/fhir/DocumentReference/:id`: a report as FHIR (custodian = the document's team, author = the reporting team, `context.related` = the Bundle, attachment = the screenshot by URL, never inline)
 
 Writes (JSON, same-origin `Origin`, Redis limits and the `board:disabled` kill switch,
@@ -205,11 +205,12 @@ fail closed, bodies, tokens and session IDs never logged):
 - `POST /board/api/events/:event/submissions {sessionId, shareDocument, syntheticDataOnly}` with `Authorization: Bearer <team token>`. This route alone also accepts a request with no `Origin` header when it carries a bearer token, so a CI job can submit with curl; a request with a foreign `Origin` is still refused. The bearer token is not something a browser attaches by itself, which is what the Origin check guards against. The session owner check applies in full.
 - `POST /board/api/events/:event/reports {documentId, outcome, note?, screenshot?, consent: {publicReport}}` with the token; body cap about 2 MB
 - `DELETE /board/api/events/:event/reports/:id` with the token: a team deletes its own report
+- `DELETE /board/api/events/:event/documents/:id` with the token: a team unshares its own document (the exchange page's "Unshare my document"); the content is deleted and the row kept as a tombstone, so reports on it say `documentStatus: withdrawn`
 
 Limits per source per hour, then for everyone per hour: registrations 30 and 300,
 submissions 120 and 2,000, reports 120 and 1,000, listing changes 60 and 600 (sized for a
 connectathon room behind one address). Report deletion uses the withdrawal bucket and,
-like withdrawal, ignores the kill switch.
+like withdrawal, ignores the kill switch; so does unsharing a document.
 
 A scripted (CI) submission needs two credentials. The team token proves which team is
 submitting (`Authorization: Bearer`). The session's owner key proves the caller owns the
@@ -345,7 +346,8 @@ else on the request row (headers, request body), is read. The body is parsed, mu
 has it (#248), is scrubbed (below), must be at most 2 MB re-serialised, and is stored as
 that re-serialised JSON. A document that cannot be shared leaves the attempt scored and
 says why. A team has one current shared document; a new share supersedes the old one,
-whose reports stay.
+whose content is deleted at that moment (its id then answers 410) and whose reports stay.
+A team can also unshare its document, with the same result.
 
 The scrub removes where the document came from. `Bundle.link`, `Bundle.signature` and
 every `meta.source` (at any depth) are dropped. Each absolute `http(s)` `fullUrl` becomes a
@@ -395,8 +397,9 @@ read-only.
 ### Event tables
 
 `board_event_states` (reset marker per event), `board_teams` (event, publisher, SHA-256 of
-the team token, listed flag), `board_attempts`, `board_documents` (shared documents as
-re-serialised JSON, current or superseded) and `board_reports` (outcome, note, screenshot
+the team token, listed flag), `board_attempts`, `board_documents` (the current shared
+document as re-serialised JSON; a superseded or unshared one is a tombstone with its
+`content_json` emptied to `''`, since sqlite cannot drop the NOT NULL in place) and `board_reports` (outcome, note, screenshot
 bytes and detected type). A team is a publisher row (`board_publishers`) registered in one
 event; its team token is also its publisher management token. Created by the same
 `Schema.ensure!`, each table its own idempotent create.

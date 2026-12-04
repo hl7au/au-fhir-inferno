@@ -105,11 +105,13 @@ module InfernoPlatformTemplate
 
       # ---- shared documents ----
 
-      # Shares a document as the team's current one; an earlier shared document becomes
-      # superseded (still readable, off the exchange list) in the same transaction.
+      # Shares a document as the team's current one. An earlier shared document becomes
+      # superseded in the same transaction, and its content is deleted there and then: the
+      # row stays as a tombstone (Schema.empty_replaced_documents) so its reports still say
+      # which document they were about, and its id answers 410.
       def share_document(event_id:, team_id:, attempt_id:, practice:, content_json:, sections:, shared_at: @clock.call)
         db.transaction do
-          documents.where(team_id: team_id, status: 'shared').update(status: 'superseded')
+          documents.where(team_id: team_id, status: 'shared').update(status: 'superseded', content_json: '', size_bytes: 0)
           id = documents.insert(
             public_id: self.class.public_id, event_id: event_id, team_id: team_id, attempt_id: attempt_id,
             practice: practice, status: 'shared', content_json: content_json, size_bytes: content_json.bytesize,
@@ -117,6 +119,26 @@ module InfernoPlatformTemplate
           )
           find_document_by_id(id)
         end
+      end
+
+      # A team unshares its own current document: status withdrawn, content deleted, the row
+      # kept as a tombstone. Returns the row; raises NotFound when the team has no document
+      # with that id. A document already superseded or withdrawn has no content to remove.
+      def unshare_document(public_id, team_id)
+        db.transaction do
+          row = documents.where(public_id: public_id.to_s, team_id: team_id).select(:id, :status).first
+          raise NotFound, 'No document of your team has that reference.' if row.nil?
+
+          if row[:status] == 'shared'
+            documents.where(id: row[:id]).update(status: 'withdrawn', content_json: '', size_bytes: 0)
+          end
+          documents.where(id: row[:id]).select(:public_id, :status).first
+        end
+      end
+
+      # The team's current shared document id, or nil.
+      def team_shared_document(team_id)
+        documents.where(team_id: team_id, status: 'shared').select(:public_id, :shared_at).first
       end
 
       def find_document(public_id)
@@ -263,7 +285,7 @@ module InfernoPlatformTemplate
       def attach_report_rows(rows)
         team_rows = (rows.map { |row| row[:team_id] }).uniq.to_h { |id| [id, find_team(id)] }
         document_rows = documents.where(id: rows.map { |row| row[:document_id] }.uniq)
-                                 .select(:id, :public_id, :team_id).all.to_h { |row| [row[:id], row] }
+                                 .select(:id, :public_id, :team_id, :status).all.to_h { |row| [row[:id], row] }
         rows.map do |row|
           document = document_rows[row[:document_id]]
           row.merge(team: team_rows[row[:team_id]], document: document,

@@ -51,6 +51,7 @@ module InfernoPlatformTemplate
           end
           # Later steps: each checks whether it has run, and runs in its own transaction.
           db.transaction { add_publisher_name_keys(db) }
+          db.transaction { empty_replaced_documents(db) }
         rescue Sequel::DatabaseError
           # Another pod won the create race between the existence check and the create.
           # A second pass sees the tables and does nothing.
@@ -150,6 +151,16 @@ module InfernoPlatformTemplate
         db.alter_table(PUBLISHERS) { add_index :name_key, unique: true, name: :board_publishers_name_key }
       end
 
+      # A superseded or unshared document keeps its row as a tombstone (reports still say
+      # which document they were about, and that it is gone) with its content deleted:
+      # content_json is emptied to '' and size_bytes to 0. Emptied rather than nulled because
+      # content_json is NOT NULL, and sqlite can only drop NOT NULL by rebuilding the table,
+      # which inside a transaction repoints board_reports' foreign key at the old copy.
+      # Idempotent: rows written before this step get their superseded content removed.
+      def empty_replaced_documents(db)
+        db[DOCUMENTS].exclude(status: 'shared').exclude(content_json: '').update(content_json: '', size_bytes: 0)
+      end
+
       # One row per event id seen: the practice reset marker. last_reset_epoch is Unix
       # seconds (an integer, so the compare-and-set in Store#practice_reset! is the same on
       # sqlite and Postgres, which compare timestamps differently).
@@ -227,7 +238,8 @@ module InfernoPlatformTemplate
           foreign_key :team_id, TEAMS, null: false, on_delete: :cascade
           foreign_key :attempt_id, ATTEMPTS, on_delete: :set_null
           TrueClass :practice, null: false, default: false
-          # shared (the team's current document) or superseded by a later share.
+          # shared (the team's current document), superseded by a later share, or withdrawn
+          # by its team. Only a shared document has content (empty_replaced_documents).
           String :status, size: 16, null: false
           String :content_json, text: true, null: false
           Integer :size_bytes, null: false

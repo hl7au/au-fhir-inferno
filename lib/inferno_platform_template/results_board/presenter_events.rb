@@ -171,7 +171,7 @@ module InfernoPlatformTemplate
           contentType: row[:screenshot_type], bytes: row[:screenshot_bytes]
         }
         {
-          id: row[:public_id], documentId: row.dig(:document, :public_id),
+          id: row[:public_id], documentId: row.dig(:document, :public_id), documentStatus: row.dig(:document, :status),
           team: team_public(row[:team]), documentTeam: team_public(row[:document_team]),
           outcome: row[:outcome], note: row[:note], createdAt: iso(row[:created_at]),
           practice: row[:practice] ? true : false, screenshot: screenshot,

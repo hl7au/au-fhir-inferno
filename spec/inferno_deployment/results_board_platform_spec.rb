@@ -43,6 +43,19 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard, :results_board do
       expect { old_publisher('third').then { |id| old[:board_publishers].where(id: id).update(name_key: 'board|vendor|emr') } }
         .to raise_error(Sequel::UniqueConstraintViolation)
     end
+
+    it 'deletes the content of documents superseded before tombstones existed' do
+      team = old[:board_teams].insert(public_id: 'T' * 22, event_id: 'some-event', publisher_id: old_publisher('team'),
+                                      token_digest: 'b' * 64, listed: true, registered_at: now)
+      %w[shared superseded].each_with_index do |status, index|
+        old[:board_documents].insert(public_id: index.to_s * 22, event_id: 'some-event', team_id: team, status: status,
+                                     content_json: '{"resourceType":"Bundle"}', size_bytes: 24, sections_json: '{}',
+                                     shared_at: now)
+      end
+      RB::Schema.ensure!(old)
+      expect(old[:board_documents].order(:id).select_map(%i[status content_json size_bytes]))
+        .to eq([['shared', '{"resourceType":"Bundle"}', 24], ['superseded', '', 0]])
+    end
   end
 
   describe 'session link' do
