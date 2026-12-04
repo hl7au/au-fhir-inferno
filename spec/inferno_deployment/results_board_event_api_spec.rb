@@ -51,6 +51,8 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       expect(register_team(app, consent: { notCertification: true })['status']).to eq(422)
       expect(register_team(app, listed: 'yes')['status']).to eq(422)
       expect(register_team(app, organisation: 'Certified Vendor')['status']).to eq(422)
+      expect(register_team(app, organisation: "Team \u0421ertified (synthetic)")['status']).to eq(422)
+      expect(register_team(app, organisation: 'Team_Endorsed (synthetic)')['status']).to eq(422)
       expect(register_team(app, organisation: 'https://vendor.example')['status']).to eq(422)
       response = event_post(app, "#{base}/teams", { organisation: 'Team X', product: 'P', listed: true,
                                                     consent: { notCertification: true, testDataOnly: true } },
@@ -425,6 +427,7 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::EventApi, :results_board d
       expect(post.call(nil, consent: {}).status).to eq(422)
       expect(post.call(nil, outcome: 'great').status).to eq(422)
       expect(post.call(nil, note: 'See https://vendor.example').status).to eq(422)
+      expect(post.call(nil, note: "See \uFF48\uFF54\uFF54\uFF50\uFF53\uFF1A\uFF0F\uFF0Fvendor.example").status).to eq(422)
       expect(post.call(nil, token: owner).status).to eq(422)
 
       created = post.call("data:image/png;base64,#{Base64.strict_encode64(png_bytes)}")

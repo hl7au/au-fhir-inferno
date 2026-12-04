@@ -137,6 +137,16 @@ RSpec.describe InfernoPlatformTemplate::ResultsBoard::Middleware, :results_board
       expect(publish(publisher: 'Vendor').status).to eq(422)
     end
 
+    it 'catches claims joined by underscores or digits, hidden by lookalike letters or compatibility forms' do
+      ['HL7_AU_Certified Vendor', 'AU_Core_compliant Systems', 'ISO9001accredited Health', "HL7 AU \u0421ertified",
+       "Synthetic \u0391pproved Vendor", "\uFF23\uFF45\uFF52\uFF54\uFF49\uFF46\uFF49\uFF45\uFF44 Vendor"].each do |name|
+        expect(publish(publisher: declaration(organisation: name)).status).to eq(422), "accepted #{name}"
+      end
+      expect(RB::Store.new.publishers.count).to eq(0)
+      accented = body(publish(publisher: declaration(organisation: "Soci\u00e9t\u00e9 M\u00e9dicale Synth\u00e9tique")))
+      expect(accented['entry']['publisher']['organisation']).to eq("Soci\u00e9t\u00e9 M\u00e9dicale Synth\u00e9tique")
+    end
+
     it 'strips control and format characters from accepted names' do
       response = publish(publisher: declaration(organisation: "Synthetic‮ Vendor​\tTest",
                                                 product: "Test\u0000 EMR (demo)"))

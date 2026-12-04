@@ -25,8 +25,14 @@ module InfernoPlatformTemplate
       NAME_UNSAFE = /[^\p{L}\p{M}\p{N} .,:()'&+_-]/
       PRODUCT_VERSION = /\A[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,39}\z/
       URL_LIKE = %r{://|\bwww\.|\A[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:au|com|org|net|io|health|app|dev|info)\z}i
-      # The board never says these, so a declared name cannot make it say them.
-      CLAIMS = /\b(?:certifi\w*|conforman\w*|conformity|complian\w*|approv\w*|accredit\w*|endorse\w*)/i
+      # The board never says these, so a declared name cannot make it say them. No leading
+      # word boundary: \b does not fire after "_" or a digit, so "HL7_AU_Certified" and
+      # "ISO9001accredited" would pass. Matched after NFKC normalisation (Declaration.name).
+      CLAIMS = /(?:certifi|conforman|conformity|complian|approv|accredit|endorse)/i
+      # Latin mixed with Cyrillic or Greek letters is how a claim hides from CLAIMS
+      # ("Сertified" with a Cyrillic first letter). Accented Latin is one script and is fine.
+      LATIN = /\p{Latin}/
+      LOOKALIKE_SCRIPTS = /[\p{Cyrillic}\p{Greek}]/
       SLUG = /\A[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?\z/
       TOKEN = /\A[A-Za-z0-9_-]{43}\z/
       SESSION_ID = /\A[A-Za-z0-9_-]{1,100}\z/
@@ -76,9 +82,12 @@ module InfernoPlatformTemplate
         raise Invalid, "Enter your #{label}." unless value.is_a?(String)
         raise Invalid, "The #{label} is too long." if value.length > 100
 
-        text = plain(value)
+        text = plain(normalise(value))
         raise Invalid, "Use only letters, digits, spaces and . , : ( ) ' & + _ - in the #{label}." if text.match?(NAME_UNSAFE)
         raise Invalid, "Remove the web address from the #{label}." if text.match?(URL_LIKE)
+        if text.match?(LATIN) && text.match?(LOOKALIKE_SCRIPTS)
+          raise Invalid, "Write the #{label} in one alphabet: it mixes Latin letters with Cyrillic or Greek ones."
+        end
         raise Invalid, "Describe the #{label} without certification or compliance claims." if text.match?(CLAIMS)
 
         refuse_references!(text, session_id, label)
@@ -88,6 +97,14 @@ module InfernoPlatformTemplate
       def refuse_references!(text, session_id, label)
         raise Invalid, "Remove the session link from the #{label}." if text.match?(FeedbackIntake::SESSION_URL)
         raise Invalid, "Remove the session ID from the #{label}." if session_id && text.include?(session_id)
+      end
+
+      # NFKC folds compatibility forms (fullwidth letters, ligatures, superscripts) into the
+      # plain characters the checks above look for.
+      def normalise(value)
+        value.unicode_normalize(:nfkc)
+      rescue ArgumentError, Encoding::CompatibilityError
+        raise Invalid, 'The text could not be read.'
       end
 
       # Control characters become spaces and Unicode format characters (\p{Cf}: bidi
@@ -103,7 +120,7 @@ module InfernoPlatformTemplate
         raise Invalid, 'The note must be text.' unless value.is_a?(String)
         raise Invalid, "The note is longer than #{max} characters." if value.length > max
 
-        text = value.gsub(/[\x00-\x09\x0b-\x1f\x7f]/, ' ').gsub(/\p{Cf}/, '').gsub(/[ \t]+/, ' ').strip
+        text = normalise(value).gsub(/[\x00-\x09\x0b-\x1f\x7f]/, ' ').gsub(/\p{Cf}/, '').gsub(/[ \t]+/, ' ').strip
         raise Invalid, 'Remove the web address from the note.' if text.match?(%r{://|\bwww\.}i)
         raise Invalid, 'Remove the session link from the note.' if text.match?(FeedbackIntake::SESSION_URL)
 

@@ -106,6 +106,13 @@ Stored per publisher: a random public slug, the declared organisation, product a
 product version, the verification level, a synthetic flag, and the SHA-256 of a 256-bit
 management token (the token is shown once and never stored).
 
+Organisation, product and event team names are NFKC-normalised, then refused when they
+carry a web address, a session link or ID, a certification or compliance word anywhere
+(`Declaration::CLAIMS`, matched inside words, so `HL7_AU_Certified` is caught), or Latin
+letters mixed with Cyrillic or Greek ones (a lookalike letter hiding a claim). Accented
+Latin is fine. Report notes are NFKC-normalised before their web address and session link
+checks; the claims filter does not apply to notes.
+
 Never stored or returned: the session ID, run or result IDs, inputs, outputs, result
 messages, requests, responses, headers, tokens or the tested endpoint URL. The summary
 builder selects only `test_id`, `result` and `updated_at` from Inferno's `results` table.
