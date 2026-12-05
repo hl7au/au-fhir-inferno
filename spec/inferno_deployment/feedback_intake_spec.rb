@@ -22,6 +22,10 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     }
   end
 
+  # The intake logs every outcome; keep that out of the spec output. Specs that check a
+  # line swap in their own $stderr, which this stub does not touch.
+  before { allow($stderr).to receive(:puts) }
+
   def submit(payload = report, origin: 'http://example.org', path: described_class::PATH)
     request.post(path, 'CONTENT_TYPE' => 'application/json',
                                         'HTTP_ORIGIN' => origin,
@@ -230,6 +234,103 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     expect(submit(report, path: described_class::PREVIEW_PATH).status).to eq(200)
   end
 
+  describe 'outcome log' do
+    let(:issue_url) { 'https://github.com/hl7au/au-fhir-inferno/issues/123' }
+
+    it 'links a posted issue to its feedback reference and session ID, without the report text' do
+      allow(issue_client).to receive(:create).and_return(issue_url)
+      expect { submit }.to output(
+        "Feedback intake: report posted #{issue_url} ref=fb2-6263891298eee7b0a0c5c28a session=#{session_id} " \
+        "kind=result suite=au_core_v200\n"
+      ).to_stderr
+    end
+
+    it 'logs a general report without a session as none' do
+      allow(issue_client).to receive(:create).and_return(issue_url)
+      general = report.merge(type: 'general', sessionId: '', suiteId: '', testId: '')
+      expect { submit(general) }.to output(/report posted \S+ ref=none session=none kind=general suite=none$/).to_stderr
+    end
+
+    it 'logs a refusal with its fixed reason and never the reporter text' do
+      payload = report.merge(actual: 'Secret detail inferno.hl7.org.au/suites/au_core_v200/ZZZ999')
+      log = capture_stderr { submit(payload, path: described_class::PREVIEW_PATH) }
+      expect(log).to eq("Feedback intake: preview refused HTTP 422 (Remove the session URL before submitting.)\n")
+      expect(log).not_to include('Secret detail')
+    end
+
+    it 'logs limits and the moderation pause' do
+      allow(limiter).to receive(:admit).and_return(:source_limited, :global_limited, :disabled)
+      expect { submit }.to output("Feedback intake: report refused HTTP 429 (source_limited)\n").to_stderr
+      expect { submit }.to output("Feedback intake: report refused HTTP 429 (global_limited)\n").to_stderr
+      expect { submit }.to output("Feedback intake: report refused HTTP 503 (paused)\n").to_stderr
+      allow(limiter).to receive(:preview_allowed?).and_return(false)
+      expect { submit(report, path: described_class::PREVIEW_PATH) }
+        .to output("Feedback intake: preview refused HTTP 429 (preview limit)\n").to_stderr
+    end
+
+    it 'logs a Redis outage' do
+      allow(limiter).to receive(:admit).and_raise(RedisClient::CannotConnectError)
+      expect { submit }.to output("Feedback intake: report refused HTTP 503 (Redis unavailable)\n").to_stderr
+    end
+
+    it 'logs the requests refused before the report is read' do
+      expect { submit(report, origin: 'https://evil.example') }
+        .to output("Feedback intake: report refused HTTP 403 (cross-origin)\n").to_stderr
+      expect do
+        request.post(described_class::PREVIEW_PATH, 'CONTENT_TYPE' => 'application/json',
+                                                    'HTTP_ORIGIN' => 'http://example.org', input: '{"type": ')
+      end.to output("Feedback intake: preview refused HTTP 422 (unreadable JSON)\n").to_stderr
+    end
+
+    it 'logs the method, type, size, encoding and configuration refusals' do
+      expect { request.get(described_class::PATH) }.to output("Feedback intake: report refused HTTP 405 (method)\n").to_stderr
+      expect { request.post(described_class::PATH, 'CONTENT_TYPE' => 'text/plain', 'HTTP_ORIGIN' => 'http://example.org') }
+        .to output("Feedback intake: report refused HTTP 415 (not JSON)\n").to_stderr
+      expect { submit(report.merge(actual: 'x' * 5000)) }
+        .to output("Feedback intake: report refused HTTP 413 (too long)\n").to_stderr
+      expect do
+        request.post(described_class::PATH, 'CONTENT_TYPE' => 'application/json', 'HTTP_ORIGIN' => 'http://example.org',
+                                            input: "{\"a\": \"\xFF\"}".b)
+      end.to output("Feedback intake: report refused HTTP 422 (invalid UTF-8)\n").to_stderr
+      unconfigured = Rack::MockRequest.new(described_class.new(inner_app, token: '', limiter: limiter))
+      expect { unconfigured.post(described_class::PATH, 'CONTENT_TYPE' => 'application/json') }
+        .to output("Feedback intake: report refused HTTP 503 (not configured)\n").to_stderr
+    end
+
+    it 'still answers 201 when the posted line cannot be computed' do
+      allow(issue_client).to receive(:create).and_return(issue_url)
+      # The first call renders the issue; the second, for the log line, fails.
+      allow(InfernoPlatformTemplate::FeedbackReference).to receive(:for)
+        .and_invoke(->(_id) { 'fb2-000000000000000000000000' }, ->(_id) { raise OpenSSL::KDF::KDFError })
+      response = nil
+      expect { response = submit }.not_to output.to_stderr
+      expect(response.status).to eq(201)
+    end
+
+    it 'logs a GitHub failure and an unexpected error under the intake prefix' do
+      allow(issue_client).to receive(:create).and_raise(described_class::GitHubIssueClient::Failure)
+      expect { submit }.to output("Feedback intake: report refused HTTP 502 (GitHub)\n").to_stderr
+      allow(issue_client).to receive(:create).and_raise(ArgumentError, 'quotes the body: A clearer explanation.')
+      log = capture_stderr { expect(submit.status).to eq(500) }
+      expect(log).to eq("Feedback intake: report refused HTTP 500 (ArgumentError)\n")
+    end
+
+    it 'still answers 201 when the log cannot be written' do
+      allow(issue_client).to receive(:create).and_return(issue_url)
+      allow($stderr).to receive(:puts).and_raise(IOError)
+      expect(submit.status).to eq(201)
+    end
+
+    def capture_stderr
+      original = $stderr
+      $stderr = StringIO.new
+      yield
+      $stderr.string
+    ensure
+      $stderr = original
+    end
+  end
+
   it 'reports submission as enabled only when configured and Redis answers' do
     expect(JSON.parse(request.get(described_class::CONFIG_PATH).body)).to eq('enabled' => true)
     allow(limiter).to receive(:disabled?).and_raise(RedisClient::CannotConnectError)
@@ -288,6 +389,17 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
     expect(stub).to have_been_requested
     expect { described_class::GitHubIssueClient.new('t', repository: 'evil/../x/y') }.to raise_error(ArgumentError)
     expect(described_class::GitHubIssueClient.new('t').repository).to eq('hl7au/au-fhir-inferno')
+  end
+
+  it 'logs the GitHub status, and a 201 whose issue URL cannot be recognised' do
+    client = described_class::GitHubIssueClient.new('test-token')
+    stub_request(:post, 'https://api.github.com/repos/hl7au/au-fhir-inferno/issues').to_return(status: 401)
+    expect { expect { client.create(title: 'Title', body: 'Body') }.to raise_error(described_class::GitHubIssueClient::Failure) }
+      .to output("Feedback issue post failed: HTTP 401\n").to_stderr
+    stub_request(:post, 'https://api.github.com/repos/hl7au/au-fhir-inferno/issues')
+      .to_return(status: 201, body: JSON.generate(html_url: 'https://example.org/issues/1'))
+    expect { expect { client.create(title: 'Title', body: 'Body') }.to raise_error(described_class::GitHubIssueClient::Failure) }
+      .to output("Feedback issue post failed: HTTP 201 without a recognisable issue URL\n").to_stderr
   end
 
   it 'sends only title and body to the GitHub issue endpoint' do
