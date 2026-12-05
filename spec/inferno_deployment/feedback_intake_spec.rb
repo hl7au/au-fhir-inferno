@@ -198,6 +198,62 @@ RSpec.describe InfernoPlatformTemplate::FeedbackIntake do
       expect(preview_status(report.merge(testId: "au_core_v200-#{session_id}"))).to eq(422)
     end
 
+    describe 'credential checks' do
+      # Synthetic values in the shapes a reporter could paste from a request log.
+      jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl'
+      credentials = [
+        jwt, "Authorization: Bearer #{jwt}", 'Authorization: Bearer 3f9c2a71b8d44e0f9a6c',
+        'bearer 3f9c2a71b8d44e0f9a6c', 'Authorization: Basic dXNlcjpwYXNzd29yZDE=',
+        'client_secret=s3cr3tValue9', '"access_token": "a1b2c3d4e5f6g7"', 'refresh_token: r1Xq9ZpL0mNs',
+        'api_key=AKIA1234567890', 'password: hunter22hunter', '"accessToken": "a1b2c3d4e5f6g7h8"',
+        '"clientSecret": "s3cr3tValue9"', 'client-secret: s3cr3tValue9', 'INFERNO_CLIENT_SECRET=s3cr3tValue9',
+        'smart_access_token=a1b2c3d4e5f6', 'auth_token=a1b2c3d4e5f6', '"secret": "x9y8z7w6"', 'password=Tr0ub4d',
+        'authorization: basic dXNlcjpwYXNzd29yZDE=', 'https://admin:hunter22@fhir.example.org/fhir',
+        '-----BEGIN RSA PRIVATE KEY-----', 'password=P@ssw0rd', 'password=!Summer2025',
+        'grant_type=client_credentials&client_secret=p%40ss1word', 'authToken=abc123def456',
+        'SECRET_KEY=abc123def456', 'redis://:hunter22@redis:6379/0', 'Authorization: Bearer 3f9c2a71b8d44e0f',
+        'client_secret=2025-01-01abcSECRET', 'Basic OnBhc3N3b3Jk'
+      ]
+
+      %i[expected actual name].each do |field|
+        it "refuses credential-shaped text in #{field}" do
+          credentials.each do |value|
+            response = submit(report.merge(named).merge(name: 'Pat Example', field => "Sent #{value}"),
+                              path: described_class::PREVIEW_PATH)
+            expect(response.status).to eq(422), "#{field}: #{value}"
+            expect(JSON.parse(response.body)['error']).to include('token, secret or password')
+          end
+        end
+      end
+
+      it 'refuses a credential in the test name before it is reduced to title characters' do
+        expect(preview_status(report.merge(testName: '1.1.02 client_secret=s3cr3tValue9'))).to eq(422)
+      end
+
+      it 'refuses a credential on submission without creating an issue' do
+        expect(issue_client).not_to receive(:create)
+        expect(submit(report.merge(actual: "Sent Bearer #{jwt}")).status).to eq(422)
+      end
+
+      it 'accepts prose that names a credential without containing one' do
+        [
+          'The Bearer token was rejected with a 401.', 'access_token: returned without expiry',
+          'password: not provided', 'Basic authentication failed against the server.',
+          'The client_secret field is required but the test says optional.', 'eyJ is how a JWT starts.',
+          'Test 1.1.02 failed after the access token expired at 10:15.',
+          'Basic HealthcareService1 resource fails validation.', 'id_token: 2025-01-01T10:00:00Z is the expiry',
+          'access_token: [redacted-1234]', 'api-key: http://hl7.org.au/fhir/core/2.0.0',
+          'token: 401 Unauthorized', 'password: correct horse',
+          'Observation search by code token: 85354-9 returned nothing',
+          'identifier token: 8003608833357361 was not matched', 'token: 2.0.0-ballot', 'token: HTTP/1.1 401',
+          'secret: 2025-01-01 is when it was rotated',
+          'access_token: Observation?code=85354-9 was the query'
+        ].each do |value|
+          expect(preview_status(report.merge(actual: value))).to eq(200), value
+        end
+      end
+    end
+
     it 'drops a version that is not release-shaped' do
       preview = JSON.parse(submit(report.merge(kitVersion: 'Ab12Cd34Ef5'), path: described_class::PREVIEW_PATH).body)
       expect(preview['context']).to include('Test kit version: Not available')
