@@ -123,6 +123,8 @@ end
 require 'inferno/config/application'
 require 'inferno/utils/migration'
 Inferno::Utils::Migration.new.run
+require_relative '../lib/inferno_platform_template/platform_migrations'
+InfernoPlatformTemplate::PlatformMigrations.run(Inferno::Application['db.connection'])
 
 require 'inferno'
 Inferno::Application.finalize!

@@ -37,10 +37,14 @@ AU_PS_CONTEXT = {
 }
 
 
-def http(method, url, body=None, timeout=620):
+def http(method, url, body=None, timeout=620, owner_key=None):
     data = body.encode() if isinstance(body, str) else body
-    req = urllib.request.Request(url, data=data, method=method,
-                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    # Session owner key from the create response (docs/session-access-control.md): runs
+    # and unredacted reads need it.
+    if owner_key:
+        headers["X-Inferno-Session-Key"] = owner_key
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
     t0 = time.time()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -89,7 +93,10 @@ def cmd_inferno(args):
                         json.dumps({"preset_id": None, "suite_options": []}))
     if st not in (200, 201):
         sys.exit(f"create session failed ({st}): {body[:400]}")
-    session_id = json.loads(body)["id"]
+    created = json.loads(body)
+    session_id = created["id"]
+    # Absent on a server without session access control; requests then go without it.
+    key = created.get("owner_key")
     print(f"session: {session_id}  suite: {suite}  @ {base}")
 
     # 2. create run (whole suite, or a group/test)
@@ -101,7 +108,7 @@ def cmd_inferno(args):
     if args.test:        payload["test_id"] = args.test
     elif args.group:     payload["test_group_id"] = args.group
     else:                payload["test_suite_id"] = suite
-    st, body, _ = http("POST", f"{api}/test_runs", json.dumps(payload))
+    st, body, _ = http("POST", f"{api}/test_runs", json.dumps(payload), owner_key=key)
     if st not in (200, 201):
         sys.exit(f"create run failed ({st}): {body[:600]}")
     run_id = json.loads(body)["id"]
@@ -110,7 +117,7 @@ def cmd_inferno(args):
     # 3. poll until done
     t0 = time.time()
     while True:
-        st, body, _ = http("GET", f"{api}/test_runs/{run_id}")
+        st, body, _ = http("GET", f"{api}/test_runs/{run_id}", owner_key=key)
         run = json.loads(body)
         status = run.get("status")
         sys.stdout.write(f"\r  status={status:10s} {time.time()-t0:6.1f}s")
@@ -125,7 +132,7 @@ def cmd_inferno(args):
     print(f"\n  finished in {elapsed:.1f}s")
 
     # 4. results
-    st, body, _ = http("GET", f"{api}/test_runs/{run_id}/results")
+    st, body, _ = http("GET", f"{api}/test_runs/{run_id}/results", owner_key=key)
     results = json.loads(body)
     counts = {}
     fails = []
@@ -140,7 +147,8 @@ def cmd_inferno(args):
     if fails:
         print("  failures/errors:")
         print("\n".join(fails))
-    print(f"\nUI: {base}/test_sessions/{session_id}")
+    # Opened in a browser this is a read-only view: the owner key lives with this script.
+    print(f"\nUI (read-only): {base}/test_sessions/{session_id}")
 
 
 # ---------- validate subcommand ----------

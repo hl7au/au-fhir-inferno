@@ -1,0 +1,28 @@
+# Overlay on compose.yml for verifying session access control locally
+# (scripts/session_access_e2e.py, docs/session-access-control.md): the prod Gemfile (the
+# released kits that ship), a local host, and the platform migrations run before puma, as
+# the chart's run-migrations init container does.
+#
+#   COMPOSE_PROJECT_NAME=sessionauth docker compose -f compose.yml \
+#     -f docs/session-access-control/compose.verify.yml up -d --build
+services:
+  inferno_web:
+    build:
+      args:
+        BUNDLE_GEMFILE: Gemfile
+    command: sh -c "bundle exec rake db:migrate && bundle exec puma"
+    environment:
+      INFERNO_HOST: http://localhost
+      REDIS_URL: redis://redis:6379/0
+      FHIR_RESOURCE_VALIDATOR_URL: http://validator-api:3500
+  inferno_worker:
+    build:
+      args:
+        BUNDLE_GEMFILE: Gemfile
+    environment:
+      INFERNO_HOST: http://localhost
+      REDIS_URL: redis://redis:6379/0
+      TX_SERVER_URL: https://tx.dev.hl7.org.au/fhir
+      # compose.yml enables the dev-only duration prototype for the worker without
+      # migrating its column, so every run fails on duration_ms=. Prod has it off.
+      RESULT_DURATION_ENABLED: "false"

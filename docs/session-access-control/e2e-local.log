@@ -1,0 +1,29 @@
+PASS  owner: form POST creates a session and sets the owner cookie  (session eCHVvFdCCGV, cookie inferno_session_keys)
+PASS  owner cookie is HttpOnly, SameSite=Lax, Path=/
+PASS  owner: starts a run with credentials entered  (HTTP 200)
+PASS  owner: run completes
+PASS  owner: edits an input and starts a second run  (HTTP 200)
+PASS  owner: sees the edited input and their own credentials
+PASS  run recorded outgoing requests  (5 requests)
+PASS  owner: recorded request shows the auth headers it sent
+PASS  run recorded credential inputs on a result (for the I/O route)  (io smart_credentials, io header_value)
+PASS  viewer: 9 read routes and 5 recorded requests answer 200 with no credential
+PASS  viewer: results keep id, test_id, result and created_at
+PASS  viewer: Authorization and the custom auth header are redacted  ({"user-agent": "Ruby FHIR Client", "accept": "application/fhir+json", "x-vendor-key": "[REDACTED]"})
+PASS  viewer: cannot start a run (403)  (HTTP 403)
+PASS  viewer: could not change inputs
+PASS  viewer: cannot apply a preset (403)  (HTTP 403)
+PASS  viewer: cannot cancel a run (403)  (HTTP 403)
+PASS  viewer: client page is put into read-only (/view) mode
+PASS  owner: client page is unchanged
+PASS  feedback (viewer): session and results calls answer 200 with the picker's fields
+PASS  feedback (owner): session and results calls answer 200 with the picker's fields
+PASS  feedback: /feedback/ page serves  (HTTP 200)
+PASS  feedback: /feedback/api/config answers  (HTTP 200)
+PASS  legacy: anyone with the ID can still run (nobody locked out)  (HTTP 200)
+PASS  legacy: session data is redacted for everyone
+PASS  legacy: a run that does not resupply credentials clears the stored ones  (header_name,url)
+PASS  logs: no credential in the web or worker logs
+
+owner session eCHVvFdCCGV
+26/26 checks passed

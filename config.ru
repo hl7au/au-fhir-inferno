@@ -9,6 +9,7 @@ require_relative 'lib/inferno_platform_template/request_host_redirects'
 require_relative 'lib/inferno_platform_template/database_pool'
 require_relative 'lib/inferno_platform_template/feedback_links'
 require_relative 'lib/inferno_platform_template/feedback_intake'
+require_relative 'lib/inferno_platform_template/session_access_patch'
 
 # Per-runnable duration tracking (results.duration_ms) is dev-only while it is a
 # prototype of an inferno-core change, gated by RESULT_DURATION_ENABLED. The web process
@@ -97,6 +98,10 @@ use(*OpenTelemetry::Instrumentation::Rack::Instrumentation.instance.middleware_a
 
 Inferno::Application.finalize!
 InfernoPlatformTemplate::FeedbackLinks.apply!
+# Server-side session ownership and credential redaction (#248,
+# docs/session-access-control.md). Raises at boot if inferno_core has a controller with no
+# access policy, so an upgrade cannot ship an unclassified route.
+InfernoPlatformTemplate::SessionAccessPatch.apply!
 InfernoPlatformTemplate::SuiteInputDefaults.apply!
 
 InfernoPlatformTemplate::DatabasePool.configure!

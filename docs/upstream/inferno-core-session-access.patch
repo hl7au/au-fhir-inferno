@@ -1,0 +1,1383 @@
+From d7e0b48e32b01519d29c00439d6908c28d827075 Mon Sep 17 00:00:00 2001
+From: Kyle Pettigrew <kylepettigrew@gmail.com>
+Date: Fri, 4 Dec 2026 11:14:26 +1000
+Subject: [PATCH] Enforce session ownership on the server and redact
+ credentials for non-owners
+
+A test session had no owner: its ID granted every read and write, the
+read-only share link was enforced only by the web client, and session
+APIs returned entered credentials and recorded Authorization headers.
+
+- Creating a session mints a 256-bit owner key; its SHA-256 digest is
+  stored in test_sessions.owner_key_digest. Browsers keep the key in an
+  HttpOnly cookie (__Host- prefixed over https); API clients receive
+  owner_key and send it back as X-Inferno-Session-Key.
+- Every controller declares a session_access policy. Writes (start or
+  cancel a run, apply a preset) are owner-only and refuse requests a
+  browser marks as cross-origin; reads are redacted for non-owners and
+  marked no-store.
+- SessionRedaction removes credential-typed fields, inputs declared
+  sensitive: true or with secret-looking names, auth headers, token
+  fields in bodies and URLs, and every copy of a secret it has seen.
+- Session IDs that are not strings are refused.
+- Sessions created before the migration keep open writes by default
+  (INFERNO_LEGACY_SESSION_WRITES=closed makes them read-only); their
+  reads are redacted and their runs never reuse stored secrets.
+- The client enters read-only mode from the session's access field.
+- RequestLogger logs bodies only with VERBOSE_REQUEST_LOGGING=true, and
+  the comparison now reads the string value.
+---
+ .rspec-run.log                                |   1 +
+ .../TestSuite/TestSessionWrapper.tsx          |   2 +
+ client/src/models/testSuiteModels.ts          |   2 +
+ .../apps/web/controllers/controller.rb        |   3 +
+ .../apps/web/controllers/requests/show.rb     |   2 +
+ .../apps/web/controllers/requirements/show.rb |   2 +
+ .../web/controllers/session_access_control.rb | 251 +++++++++++++
+ .../apps/web/controllers/test_runs/create.rb  |   2 +
+ .../apps/web/controllers/test_runs/destroy.rb |   2 +
+ .../controllers/test_runs/results/index.rb    |   2 +
+ .../apps/web/controllers/test_runs/show.rb    |   2 +
+ .../test_session_form_post_controller.rb      |   5 +
+ .../controllers/test_sessions/client_show.rb  |   2 +
+ .../web/controllers/test_sessions/create.rb   |   5 +-
+ .../test_sessions/last_test_run.rb            |   2 +
+ .../test_sessions/results/index.rb            |   2 +
+ .../test_sessions/results/io_value.rb         |   2 +
+ .../session_data/apply_preset.rb              |   2 +
+ .../test_sessions/session_data/index.rb       |   2 +
+ .../web/controllers/test_sessions/show.rb     |   4 +-
+ .../test_suites/check_configuration.rb        |   2 +
+ .../apps/web/controllers/test_suites/index.rb |   2 +
+ .../test_suites/requirements/index.rb         |   2 +
+ .../apps/web/controllers/test_suites/show.rb  |   2 +
+ .../apps/web/serializers/test_session.rb      |  11 +
+ .../011_add_test_session_owner_key_digest.rb  |   9 +
+ lib/inferno/dsl/input_output_handling.rb      |   3 +
+ lib/inferno/entities/input.rb                 |   1 +
+ .../utils/middleware/request_logger.rb        |  21 +-
+ lib/inferno/utils/session_access.rb           | 126 +++++++
+ lib/inferno/utils/session_redaction.rb        | 352 ++++++++++++++++++
+ spec/requests/session_access_spec.rb          | 115 ++++++
+ 32 files changed, 927 insertions(+), 16 deletions(-)
+ create mode 100644 .rspec-run.log
+ create mode 100644 lib/inferno/apps/web/controllers/session_access_control.rb
+ create mode 100644 lib/inferno/db/migrations/011_add_test_session_owner_key_digest.rb
+ create mode 100644 lib/inferno/utils/session_access.rb
+ create mode 100644 lib/inferno/utils/session_redaction.rb
+ create mode 100644 spec/requests/session_access_spec.rb
+
+diff --git a/.rspec-run.log b/.rspec-run.log
+new file mode 100644
+index 0000000..5b351c3
+--- /dev/null
++++ b/.rspec-run.log
+@@ -0,0 +1 @@
++1624 examples, 0 failures
+diff --git a/client/src/components/TestSuite/TestSessionWrapper.tsx b/client/src/components/TestSuite/TestSessionWrapper.tsx
+index 0835575..af079dc 100644
+--- a/client/src/components/TestSuite/TestSessionWrapper.tsx
++++ b/client/src/components/TestSuite/TestSessionWrapper.tsx
+@@ -73,6 +73,8 @@ const TestSessionWrapper: FC<unknown> = () => {
+     getTestSession(test_session_id)
+       .then((retrievedTestSession) => {
+         if (retrievedTestSession) {
++          // The server, not the URL, decides whether this browser may change the session.
++          if (retrievedTestSession.access === 'viewer') setReadOnlySession(true);
+           setTestSession(retrievedTestSession);
+         } else {
+           enqueueSnackbar('Failed to load test session', { variant: 'error' });
+diff --git a/client/src/models/testSuiteModels.ts b/client/src/models/testSuiteModels.ts
+index 277e725..5246ba7 100644
+--- a/client/src/models/testSuiteModels.ts
++++ b/client/src/models/testSuiteModels.ts
+@@ -169,6 +169,8 @@ export interface TestSession {
+   test_suite: TestSuite;
+   test_suite_id: string;
+   suite_options?: SuiteOption[];
++  // The requester's access, decided by the server: only the owner can change the session.
++  access?: 'owner' | 'viewer' | 'legacy';
+ }
+ 
+ export type ViewType = 'run' | 'report' | 'requirements' | 'config';
+diff --git a/lib/inferno/apps/web/controllers/controller.rb b/lib/inferno/apps/web/controllers/controller.rb
+index 5ed8fc9..7a0ff24 100644
+--- a/lib/inferno/apps/web/controllers/controller.rb
++++ b/lib/inferno/apps/web/controllers/controller.rb
+@@ -1,9 +1,12 @@
+ require 'hanami/action/mime/request_mime_weight'
++require_relative 'session_access_control'
+ 
+ module Inferno
+   module Web
+     module Controllers
+       class Controller < Hanami::Action
++        include SessionAccessControl
++
+         def self.call(...)
+           new.call(...)
+         end
+diff --git a/lib/inferno/apps/web/controllers/requests/show.rb b/lib/inferno/apps/web/controllers/requests/show.rb
+index dfabf0a..584a52d 100644
+--- a/lib/inferno/apps/web/controllers/requests/show.rb
++++ b/lib/inferno/apps/web/controllers/requests/show.rb
+@@ -3,6 +3,8 @@ module Inferno
+     module Controllers
+       module Requests
+         class Show < Controller
++          session_access :read
++
+           def handle(req, res)
+             request = repo.find_full_request(req.params[:id])
+             halt 404 if request.nil?
+diff --git a/lib/inferno/apps/web/controllers/requirements/show.rb b/lib/inferno/apps/web/controllers/requirements/show.rb
+index 3b13cb6..69a93ed 100644
+--- a/lib/inferno/apps/web/controllers/requirements/show.rb
++++ b/lib/inferno/apps/web/controllers/requirements/show.rb
+@@ -5,6 +5,8 @@ module Inferno
+     module Controllers
+       module Requirements
+         class Show < Controller
++          session_access :open
++
+           def handle(req, res)
+             requirement = repo.find(req.params[:id])
+             halt 404 if requirement.nil?
+diff --git a/lib/inferno/apps/web/controllers/session_access_control.rb b/lib/inferno/apps/web/controllers/session_access_control.rb
+new file mode 100644
+index 0000000..dbd0a33
+--- /dev/null
++++ b/lib/inferno/apps/web/controllers/session_access_control.rb
+@@ -0,0 +1,251 @@
++require 'uri'
++require_relative '../../../utils/session_access'
++require_relative '../../../utils/session_redaction'
++
++module Inferno
++  module Web
++    module Controllers
++      # Server-side access control for test sessions. Each controller declares one policy
++      # with `session_access`:
++      #
++      # :open    no session data, or nothing secret in it; unchanged.
++      # :create  creates a session; mints its owner key.
++      # :read    returns session data; redacted unless the request is the owner.
++      # :write   changes a session; owner only (legacy sessions: see SessionAccess).
++      #
++      # spec/requests/session_access_spec.rb fails for a controller without a policy.
++      module SessionAccessControl
++        CROSS_SITE_BODY = { error: 'Cross-site requests cannot change a test session.' }.to_json.freeze
++
++        FORBIDDEN_BODY = {
++          error: 'Only the session owner can change this test session. ' \
++                 'Create your own session to run tests.'
++        }.to_json.freeze
++
++        def self.included(klass)
++          klass.extend(ClassMethods)
++        end
++
++        module ClassMethods
++          attr_reader :session_access_policy
++
++          def session_access(policy)
++            raise ArgumentError, "unknown session access policy #{policy.inspect}" unless POLICY_MODULES.key?(policy)
++
++            @session_access_policy = policy
++            prepend POLICY_MODULES.fetch(policy)
++            prepend SessionScope unless policy == :open
++          end
++        end
++
++        # Which session a request is about, for each controller that needs one.
++        module SessionScope
++          def target_session_id(req)
++            case self.class.name
++            when /TestRuns::Create\z/
++              req.params[:test_session_id]
++            when /TestRuns::(Show|Destroy|Results::Index)\z/
++              Inferno::Repositories::TestRuns::Model.where(id: req.params[:id].to_s).get(:test_session_id)
++            when /Requests::Show\z/
++              Inferno::Repositories::Requests::Model.where(id: req.params[:id].to_s).get(:test_session_id)
++            else
++              req.params[:id]
++            end
++          end
++
++          def session_exists?(test_session_id)
++            test_session_id.is_a?(String) && test_session_id != '' &&
++              !Inferno::Repositories::TestSessions::Model.where(id: test_session_id).empty?
++          end
++
++          # A session ID from a JSON body can be any JSON value. inferno_core passes it to
++          # Sequel, which reads an array as `id IN (...)` and finds the session, so anything
++          # but a string would slip past a lookup that does not match core's. Refuse it.
++          def require_string_id!(res, test_session_id)
++            return if test_session_id.nil? || test_session_id.is_a?(String)
++
++            res.format = :json
++            halt 400, { error: 'test_session_id must be a string' }.to_json
++          end
++        end
++
++        module Open
++        end
++
++        module Create
++          # Mints the new session's owner key and gives it to the browser in an HttpOnly
++          # cookie. Returns the key for API clients (nil for a browser, which keeps it in the
++          # cookie only), which send it back as X-Inferno-Session-Key.
++          def issue_owner_key(req, res, session_id)
++            key = Inferno::Utils::SessionAccess.mint!(session_id)
++            Inferno::Utils::SessionAccess.remember_in_cookie(req.env, res, session_id, key)
++            browser_request?(req.env) ? nil : key
++          end
++
++          # Browsers send Sec-Fetch-Site on every request; scripts do not (Node's fetch
++          # sends Sec-Fetch-Mode but not Sec-Fetch-Site).
++          def browser_request?(env)
++            env.key?('HTTP_SEC_FETCH_SITE')
++          end
++        end
++
++        module Write
++          def handle(req, res)
++            session_id = target_session_id(req)
++            require_string_id!(res, session_id)
++            return super unless session_exists?(session_id)
++
++            res.format = :json
++            halt 403, CROSS_SITE_BODY if cross_site?(req.env)
++            level = Inferno::Utils::SessionAccess.level(req.env, session_id)
++            halt 403, FORBIDDEN_BODY unless Inferno::Utils::SessionAccess.write_allowed?(level)
++
++            reconcile_redacted_inputs(req, session_id, level) if self.class.name.end_with?('TestRuns::Create')
++            super
++          end
++
++          # CSRF. The SameSite=Lax cookie already stays off cross-site writes, but a sibling
++          # origin on the same site (another *.hl7.org.au host, a preview) counts as
++          # same-site and could post a form-encoded run. A browser says where a request came
++          # from in Sec-Fetch-Site and Origin; anything but this origin is refused. Scripts
++          # send neither and are unaffected.
++          #
++          # Sec-Fetch-Site decides when present (every current browser sends it).
++          # Otherwise Origin is compared by host only: TLS often ends at a proxy, so the
++          # scheme Rack sees need not match the browser's.
++          def cross_site?(env)
++            fetch_site = env['HTTP_SEC_FETCH_SITE']
++            return !%w[same-origin none].include?(fetch_site) if fetch_site
++
++            origin = env['HTTP_ORIGIN']
++            return false if origin.nil? || origin.empty?
++
++            origin_host = URI.parse(origin).host
++            origin_host.nil? || origin_host.casecmp(Rack::Request.new(env).host.to_s) != 0
++          rescue URI::InvalidURIError
++            true
++          end
++
++          # A client that loaded redacted values can send "[REDACTED]" back. An owner keeps
++          # the stored secret. In a legacy session, where anyone with the ID may run, stored
++          # secrets are never reused: the run gets only what this request supplies.
++          def reconcile_redacted_inputs(req, session_id, level)
++            # Legacy: clear first, whatever shape the inputs take.
++            clear_stored_secrets(session_id) if level == :legacy
++
++            inputs = req.params[:inputs]
++            return unless inputs.is_a?(Array)
++
++            stored = Inferno::Repositories::SessionData::Model.where(test_session_id: session_id.to_s)
++              .select_hash(:name, :value)
++
++            inputs.reject! do |input|
++              next true unless input.is_a?(Hash)
++              next false unless Inferno::Utils::SessionRedaction.marker?(input[:value])
++
++              name = input[:name].to_s.downcase
++              level == :owner ? restore_marked(input, stored[name]) : strip_marked(input)
++            end
++          end
++
++          # Returns true when the input should be dropped.
++          def restore_marked(input, stored_value)
++            stored_struct = parse_object(stored_value)
++            given_struct = given_object(input[:value])
++            if stored_struct && given_struct
++              merged = given_struct.to_h do |k, v|
++                [k, Inferno::Utils::SessionRedaction.marker?(v) ? stored_struct[k] : v]
++              end
++              input[:value] = merged.to_json
++              false
++            elsif stored_value.nil?
++              true
++            else
++              input[:value] = stored_value
++              false
++            end
++          end
++
++          def given_object(value)
++            value.is_a?(Hash) ? value.transform_keys(&:to_s) : parse_object(value)
++          end
++
++          def strip_marked(input)
++            given_struct = given_object(input[:value])
++            return true if given_struct.nil?
++
++            input[:value] = given_struct.reject { |_, v| Inferno::Utils::SessionRedaction.marker?(v) }.to_json
++            false
++          end
++
++          # Every stored secret goes before the run; inferno_core's persist_inputs then saves
++          # whatever this request really supplies. Clearing unconditionally, rather than only
++          # what the request omits, leaves no way to keep a stored secret by naming it in a
++          # form core ignores (another case, an unknown name).
++          def clear_stored_secrets(session_id)
++            # A run in flight still needs them; core refuses this one with 409.
++            return if Inferno::Repositories::TestRuns.new.active_test_run_for_session?(session_id)
++
++            input_types = Inferno::Utils::SessionRedaction.input_types_for(session_id)
++            redaction = Inferno::Utils::SessionRedaction.new(input_types:)
++            rows = Inferno::Repositories::SessionData::Model.where(test_session_id: session_id)
++            names = rows.select_map(:name).select { |name| redaction.secret_name?(name) }
++            rows.where(name: names).delete if names.any?
++          end
++
++          def parse_object(value)
++            return nil unless value.is_a?(String)
++
++            parsed = JSON.parse(value)
++            parsed.is_a?(Hash) ? parsed : nil
++          rescue JSON::ParserError
++            nil
++          end
++        end
++
++        module Read
++          def handle(req, res)
++            session_id = target_session_id(req)
++            require_string_id!(res, session_id)
++            super
++            return unless res.status == 200
++
++            # Owner and viewer get different bodies at the same URL: no shared cache may
++            # serve one to the other.
++            res.headers['Cache-Control'] = 'no-store'
++            res.headers['Vary'] = 'Cookie, X-Inferno-Session-Key'
++            return unless session_exists?(session_id)
++            return if Inferno::Utils::SessionAccess.level(req.env, session_id) == :owner
++
++            redact_response(req, res, session_id)
++          end
++
++          def redact_response(req, res, session_id)
++            body = res.body.join
++            return if body.empty?
++
++            redaction = Inferno::Utils::SessionRedaction.for_session(session_id)
++            res.body =
++              if self.class.name.end_with?('Results::IoValue')
++                redaction.redact_io_value(req.params[:name], io_type(req), body)
++              else
++                redaction.redact_json_string(body)
++              end
++          end
++
++          # The type recorded with the result's input or output, which marks credential types
++          # even when the name does not.
++          def io_type(req)
++            result = Inferno::Repositories::Results.new.find(req.params[:result_id].to_s)
++            io = result&.public_send(req.params[:type] == 'outputs' ? :outputs : :inputs)
++            io&.find { |entry| entry['name'] == req.params[:name] }&.dig('type')
++          rescue StandardError
++            nil
++          end
++        end
++
++        POLICY_MODULES = { open: Open, create: Create, read: Read, write: Write }.freeze
++      end
++    end
++  end
++end
+diff --git a/lib/inferno/apps/web/controllers/test_runs/create.rb b/lib/inferno/apps/web/controllers/test_runs/create.rb
+index 467ef81..20d3b83 100644
+--- a/lib/inferno/apps/web/controllers/test_runs/create.rb
++++ b/lib/inferno/apps/web/controllers/test_runs/create.rb
+@@ -6,6 +6,8 @@ module Inferno
+     module Controllers
+       module TestRuns
+         class Create < Controller
++          session_access :write
++
+           include ::Inferno::Utils::VerifyRunnable
+           include ::Inferno::Utils::PersistInputs
+ 
+diff --git a/lib/inferno/apps/web/controllers/test_runs/destroy.rb b/lib/inferno/apps/web/controllers/test_runs/destroy.rb
+index 6b3419b..005f077 100644
+--- a/lib/inferno/apps/web/controllers/test_runs/destroy.rb
++++ b/lib/inferno/apps/web/controllers/test_runs/destroy.rb
+@@ -3,6 +3,8 @@ module Inferno
+     module Controllers
+       module TestRuns
+         class Destroy < Controller
++          session_access :write
++
+           include Import[
+                     test_runs_repo: 'inferno.repositories.test_runs',
+                     results_repo: 'inferno.repositories.results'
+diff --git a/lib/inferno/apps/web/controllers/test_runs/results/index.rb b/lib/inferno/apps/web/controllers/test_runs/results/index.rb
+index beb13fb..2148c47 100644
+--- a/lib/inferno/apps/web/controllers/test_runs/results/index.rb
++++ b/lib/inferno/apps/web/controllers/test_runs/results/index.rb
+@@ -4,6 +4,8 @@ module Inferno
+       module TestRuns
+         module Results
+           class Index < Controller
++            session_access :read
++
+             include Import[test_runs_repo: 'inferno.repositories.test_runs']
+ 
+             def handle(req, res)
+diff --git a/lib/inferno/apps/web/controllers/test_runs/show.rb b/lib/inferno/apps/web/controllers/test_runs/show.rb
+index df7e33c..b719ea3 100644
+--- a/lib/inferno/apps/web/controllers/test_runs/show.rb
++++ b/lib/inferno/apps/web/controllers/test_runs/show.rb
+@@ -5,6 +5,8 @@ module Inferno
+     module Controllers
+       module TestRuns
+         class Show < Controller
++          session_access :read
++
+           include Import[test_sessions_repo: 'inferno.repositories.test_sessions']
+ 
+           def handle(req, res)
+diff --git a/lib/inferno/apps/web/controllers/test_session_form_post_controller.rb b/lib/inferno/apps/web/controllers/test_session_form_post_controller.rb
+index fd61e94..07bc553 100644
+--- a/lib/inferno/apps/web/controllers/test_session_form_post_controller.rb
++++ b/lib/inferno/apps/web/controllers/test_session_form_post_controller.rb
+@@ -1,10 +1,14 @@
+ require_relative '../../../utils/verify_runnable'
+ require_relative '../../../utils/persist_inputs'
++require_relative 'session_access_control'
+ 
+ module Inferno
+   module Web
+     module Controllers
+       class TestSessionFormPostController < Hanami::Action
++        include SessionAccessControl
++        session_access :create
++
+         include ::Inferno::Utils::VerifyRunnable
+         include ::Inferno::Utils::PersistInputs
+ 
+@@ -26,6 +30,7 @@ module Inferno
+ 
+           repo = Inferno::Repositories::TestSessions.new
+           session = repo.create(params)
++          issue_owner_key(req, res, session.id)
+ 
+           preset_id = req.params[:preset_id]
+ 
+diff --git a/lib/inferno/apps/web/controllers/test_sessions/client_show.rb b/lib/inferno/apps/web/controllers/test_sessions/client_show.rb
+index ef93f57..f6f73a5 100644
+--- a/lib/inferno/apps/web/controllers/test_sessions/client_show.rb
++++ b/lib/inferno/apps/web/controllers/test_sessions/client_show.rb
+@@ -3,6 +3,8 @@ module Inferno
+     module Controllers
+       module TestSessions
+         class ClientShow < Controller
++          session_access :open
++
+           CLIENT_PAGE =
+             ERB.new(
+               File.read(
+diff --git a/lib/inferno/apps/web/controllers/test_sessions/create.rb b/lib/inferno/apps/web/controllers/test_sessions/create.rb
+index 1add2f1..50de842 100644
+--- a/lib/inferno/apps/web/controllers/test_sessions/create.rb
++++ b/lib/inferno/apps/web/controllers/test_sessions/create.rb
+@@ -6,6 +6,8 @@ module Inferno
+     module Controllers
+       module TestSessions
+         class Create < Controller
++          session_access :create
++
+           PARAMS = [:test_suite_id, :suite_options].freeze
+ 
+           def handle(req, res)
+@@ -13,10 +15,11 @@ module Inferno
+             params.merge!(JSON.parse(req.body.string).symbolize_keys) unless req.body.string.blank?
+ 
+             session = repo.create(create_params(params))
++            owner_key = issue_owner_key(req, res, session.id)
+ 
+             repo.apply_preset(session, params[:preset_id]) if params[:preset_id].present?
+ 
+-            res.body = serialize(session)
++            res.body = serialize(session, owner_key:)
+           rescue Sequel::ValidationFailed, Sequel::ForeignKeyConstraintViolation => e
+             halt 422, { errors: e.message }.to_json
+           rescue StandardError => e
+diff --git a/lib/inferno/apps/web/controllers/test_sessions/last_test_run.rb b/lib/inferno/apps/web/controllers/test_sessions/last_test_run.rb
+index 8ea0685..e0277fa 100644
+--- a/lib/inferno/apps/web/controllers/test_sessions/last_test_run.rb
++++ b/lib/inferno/apps/web/controllers/test_sessions/last_test_run.rb
+@@ -3,6 +3,8 @@ module Inferno
+     module Controllers
+       module TestSessions
+         class LastTestRun < Controller
++          session_access :read
++
+           include Import[test_runs_repo: 'inferno.repositories.test_runs']
+ 
+           def handle(req, res)
+diff --git a/lib/inferno/apps/web/controllers/test_sessions/results/index.rb b/lib/inferno/apps/web/controllers/test_sessions/results/index.rb
+index c7f7229..0683dc9 100644
+--- a/lib/inferno/apps/web/controllers/test_sessions/results/index.rb
++++ b/lib/inferno/apps/web/controllers/test_sessions/results/index.rb
+@@ -4,6 +4,8 @@ module Inferno
+       module TestSessions
+         module Results
+           class Index < Controller
++            session_access :read
++
+             include Import[test_sessions_repo: 'inferno.repositories.test_sessions']
+ 
+             def handle(req, res)
+diff --git a/lib/inferno/apps/web/controllers/test_sessions/results/io_value.rb b/lib/inferno/apps/web/controllers/test_sessions/results/io_value.rb
+index 8ae374a..d5f508b 100644
+--- a/lib/inferno/apps/web/controllers/test_sessions/results/io_value.rb
++++ b/lib/inferno/apps/web/controllers/test_sessions/results/io_value.rb
+@@ -4,6 +4,8 @@ module Inferno
+       module TestSessions
+         module Results
+           class IoValue < Controller
++            session_access :read
++
+             include Import[
+               test_sessions_repo: 'inferno.repositories.test_sessions',
+               results_repo: 'inferno.repositories.results'
+diff --git a/lib/inferno/apps/web/controllers/test_sessions/session_data/apply_preset.rb b/lib/inferno/apps/web/controllers/test_sessions/session_data/apply_preset.rb
+index 00b51f9..3416110 100644
+--- a/lib/inferno/apps/web/controllers/test_sessions/session_data/apply_preset.rb
++++ b/lib/inferno/apps/web/controllers/test_sessions/session_data/apply_preset.rb
+@@ -6,6 +6,8 @@ module Inferno
+       module TestSessions
+         module SessionData
+           class ApplyPreset < Controller
++            session_access :write
++
+             include Import[
+                       test_sessions_repo: 'inferno.repositories.test_sessions',
+                       presets_repo: 'inferno.repositories.presets'
+diff --git a/lib/inferno/apps/web/controllers/test_sessions/session_data/index.rb b/lib/inferno/apps/web/controllers/test_sessions/session_data/index.rb
+index 7c32247..9db1b44 100644
+--- a/lib/inferno/apps/web/controllers/test_sessions/session_data/index.rb
++++ b/lib/inferno/apps/web/controllers/test_sessions/session_data/index.rb
+@@ -6,6 +6,8 @@ module Inferno
+       module TestSessions
+         module SessionData
+           class Index < Controller
++            session_access :read
++
+             include Import[session_data_repo: 'inferno.repositories.session_data']
+ 
+             def self.resource_class
+diff --git a/lib/inferno/apps/web/controllers/test_sessions/show.rb b/lib/inferno/apps/web/controllers/test_sessions/show.rb
+index 3185019..e67e45c 100644
+--- a/lib/inferno/apps/web/controllers/test_sessions/show.rb
++++ b/lib/inferno/apps/web/controllers/test_sessions/show.rb
+@@ -3,11 +3,13 @@ module Inferno
+     module Controllers
+       module TestSessions
+         class Show < Controller
++          session_access :open
++
+           def handle(req, res)
+             test_session = repo.find(req.params[:id])
+             halt 404 if test_session.nil?
+ 
+-            res.body = serialize(test_session)
++            res.body = serialize(test_session, access: Inferno::Utils::SessionAccess.level(req.env, test_session.id))
+           end
+         end
+       end
+diff --git a/lib/inferno/apps/web/controllers/test_suites/check_configuration.rb b/lib/inferno/apps/web/controllers/test_suites/check_configuration.rb
+index 65df5aa..d22e642 100644
+--- a/lib/inferno/apps/web/controllers/test_suites/check_configuration.rb
++++ b/lib/inferno/apps/web/controllers/test_suites/check_configuration.rb
+@@ -3,6 +3,8 @@ module Inferno
+     module Controllers
+       module TestSuites
+         class CheckConfiguration < Controller
++          session_access :open
++
+           def handle(req, res)
+             test_suite = repo.find(req.params[:id])
+             halt 404 if test_suite.nil?
+diff --git a/lib/inferno/apps/web/controllers/test_suites/index.rb b/lib/inferno/apps/web/controllers/test_suites/index.rb
+index 0ad2ce1..ed62c56 100644
+--- a/lib/inferno/apps/web/controllers/test_suites/index.rb
++++ b/lib/inferno/apps/web/controllers/test_suites/index.rb
+@@ -3,6 +3,8 @@ module Inferno
+     module Controllers
+       module TestSuites
+         class Index < Controller
++          session_access :open
++
+           def handle(_req, res)
+             res.body = serialize(repo.all, view: :summary)
+           end
+diff --git a/lib/inferno/apps/web/controllers/test_suites/requirements/index.rb b/lib/inferno/apps/web/controllers/test_suites/requirements/index.rb
+index 694767b..e266258 100644
+--- a/lib/inferno/apps/web/controllers/test_suites/requirements/index.rb
++++ b/lib/inferno/apps/web/controllers/test_suites/requirements/index.rb
+@@ -4,6 +4,8 @@ module Inferno
+       module TestSuites
+         module Requirements
+           class Index < Controller
++            session_access :open
++
+             include Import[test_suites_repo: 'inferno.repositories.test_suites']
+             include Import[test_sessions_repo: 'inferno.repositories.test_sessions']
+ 
+diff --git a/lib/inferno/apps/web/controllers/test_suites/show.rb b/lib/inferno/apps/web/controllers/test_suites/show.rb
+index 5f79235..6304cbe 100644
+--- a/lib/inferno/apps/web/controllers/test_suites/show.rb
++++ b/lib/inferno/apps/web/controllers/test_suites/show.rb
+@@ -3,6 +3,8 @@ module Inferno
+     module Controllers
+       module TestSuites
+         class Show < Controller
++          session_access :open
++
+           def handle(req, res)
+             test_suite = repo.find(req.params[:id])
+             halt 404 if test_suite.nil?
+diff --git a/lib/inferno/apps/web/serializers/test_session.rb b/lib/inferno/apps/web/serializers/test_session.rb
+index 6e16f76..c491e2f 100644
+--- a/lib/inferno/apps/web/serializers/test_session.rb
++++ b/lib/inferno/apps/web/serializers/test_session.rb
+@@ -8,6 +8,17 @@ module Inferno
+         identifier :id
+ 
+         field :test_suite_id
++
++        # The requester's access to this session: owner, viewer or legacy (see
++        # Inferno::Utils::SessionAccess). The client shows a viewer the read-only UI.
++        field :access, if: ->(_field, _session, options) { options[:access].present? } do |_session, options|
++          options[:access].to_s
++        end
++
++        # Only in the response to session creation, for API clients.
++        field :owner_key, if: ->(_field, _session, options) { options[:owner_key].present? } do |_session, options|
++          options[:owner_key]
++        end
+         association :suite_options, blueprint: SuiteOption
+ 
+         field :test_suite do |test_session, _options|
+diff --git a/lib/inferno/db/migrations/011_add_test_session_owner_key_digest.rb b/lib/inferno/db/migrations/011_add_test_session_owner_key_digest.rb
+new file mode 100644
+index 0000000..d6c07dc
+--- /dev/null
++++ b/lib/inferno/db/migrations/011_add_test_session_owner_key_digest.rb
+@@ -0,0 +1,9 @@
++# SHA-256 digest of each session's owner key (see Inferno::Utils::SessionAccess). Sessions
++# created before this migration have none and are treated as "legacy".
++Sequel.migration do
++  change do
++    alter_table :test_sessions do
++      add_column :owner_key_digest, String, size: 64
++    end
++  end
++end
+diff --git a/lib/inferno/dsl/input_output_handling.rb b/lib/inferno/dsl/input_output_handling.rb
+index 274e623..cebde91 100644
+--- a/lib/inferno/dsl/input_output_handling.rb
++++ b/lib/inferno/dsl/input_output_handling.rb
+@@ -13,6 +13,9 @@ module Inferno
+       # @option input_params [Boolean] :optional Set to true to not require input for test execution
+       # @option input_params [Boolean] :locked If true, the user can not alter the value
+       # @option input_params [Boolean] :hidden If true, the input will not be visible to the user in the UI
++      # @option input_params [Boolean] :sensitive If true, the value is a credential: it is
++      #   redacted from the API for anyone but the session owner. oauth_credentials and
++      #   auth_info inputs are always treated this way.
+       # @option input_params [Hash] :options Possible input option formats based on input type
+       # @option options [Array] :list_options Array of options for input formats
+       #   that require a list of possible values (radio and checkbox)
+diff --git a/lib/inferno/entities/input.rb b/lib/inferno/entities/input.rb
+index 6604a98..c687f4c 100644
+--- a/lib/inferno/entities/input.rb
++++ b/lib/inferno/entities/input.rb
+@@ -17,6 +17,7 @@ module Inferno
+         :options,
+         :locked,
+         :hidden,
++        :sensitive,
+         :value,
+         :enable_when
+       ].freeze
+diff --git a/lib/inferno/utils/middleware/request_logger.rb b/lib/inferno/utils/middleware/request_logger.rb
+index bf6d0d0..807f652 100644
+--- a/lib/inferno/utils/middleware/request_logger.rb
++++ b/lib/inferno/utils/middleware/request_logger.rb
+@@ -11,8 +11,10 @@ module Inferno
+           @app = app
+         end
+ 
++        # Request and response bodies carry test inputs and session data, including
++        # credentials, so they are logged only when VERBOSE_REQUEST_LOGGING=true.
+         def verbose_logging?
+-          @verbose_logging ||= ENV['VERBOSE_REQUEST_LOGGING']&.downcase == true
++          @verbose_logging ||= ENV['VERBOSE_REQUEST_LOGGING']&.downcase == 'true'
+         end
+ 
+         def logger
+@@ -45,15 +47,10 @@ module Inferno
+           status, = response if exception
+ 
+           logger.info("#{status} in #{elapsed.in_milliseconds} ms")
+-          return unless body.present?
++          return unless body.present? && verbose_logging?
+ 
+           body = body.join if body.is_a?(Array)
+-
+-          if body.length > 100 && !verbose_logging?
+-            logger.info("#{body[0..100]}...")
+-          else
+-            logger.info(body)
+-          end
++          logger.info(body)
+         end
+ 
+         def log_request(env)
+@@ -75,13 +72,9 @@ module Inferno
+ 
+           logger.info("#{method} #{scheme}://#{host}#{path}#{query_string}")
+ 
+-          return unless body.present?
++          return unless body.present? && verbose_logging?
+ 
+-          if body.length > 100 && !verbose_logging?
+-            logger.info("#{body[0..100]}...")
+-          else
+-            logger.info(body)
+-          end
++          logger.info(body)
+         end
+       end
+     end
+diff --git a/lib/inferno/utils/session_access.rb b/lib/inferno/utils/session_access.rb
+new file mode 100644
+index 0000000..7dd8c8e
+--- /dev/null
++++ b/lib/inferno/utils/session_access.rb
+@@ -0,0 +1,126 @@
++require 'digest'
++require 'rack'
++require 'securerandom'
++
++module Inferno
++  module Utils
++    # Who may do what to a test session.
++    #
++    # The browser or API client that creates a session receives a random owner key; the
++    # server stores only its SHA-256 digest in test_sessions.owner_key_digest. A request
++    # proves ownership by presenting the key, in the `inferno_session_keys` cookie
++    # (browsers) or the `X-Inferno-Session-Key` header (scripts). Holding the session ID
++    # alone, which is all a share link carries, makes a request a viewer.
++    module SessionAccess
++      COOKIE_NAME = 'inferno_session_keys'.freeze
++      # Over https the cookie carries the __Host- prefix: the browser then refuses it unless
++      # it is Secure, Path=/ and set by this exact host, so a sibling subdomain cannot plant
++      # or overwrite it. Plain http (local compose) cannot use the prefix.
++      SECURE_COOKIE_NAME = "__Host-#{COOKIE_NAME}".freeze
++      HEADER_ENV_KEY = 'HTTP_X_INFERNO_SESSION_KEY'.freeze
++
++      # 60 entries of "<11-char id>:<43-char key>" plus separators stay under 3.5 kB of
++      # cookie, inside the 4 kB per-cookie limit browsers enforce.
++      MAX_COOKIE_ENTRIES = 60
++      ENTRY_SEPARATOR = '|'.freeze
++      # Long enough to outlive typical session retention; configurable for deployments that
++      # keep sessions longer.
++      COOKIE_MAX_AGE = ENV.fetch('INFERNO_SESSION_KEY_COOKIE_MAX_AGE', 70 * 24 * 60 * 60).to_i
++
++      LEVELS = %i[owner viewer legacy].freeze
++
++      module_function
++
++      def db
++        Inferno::Application['db.connection']
++      end
++
++      def digest(key)
++        Digest::SHA256.hexdigest(key.to_s)
++      end
++
++      # Mints and records an owner key for a new session; returns the key in clear. Called
++      # once per session, right after it is created.
++      def mint!(test_session_id)
++        key = SecureRandom.urlsafe_base64(32)
++        db[:test_sessions].where(id: test_session_id.to_s).update(owner_key_digest: digest(key))
++        key
++      end
++
++      def stored_digest(test_session_id)
++        db[:test_sessions].where(id: test_session_id.to_s).get(:owner_key_digest)
++      end
++
++      # :owner when the request presents the session's key, :viewer when the session has an
++      # owner record and the request does not present its key, :legacy when the session
++      # predates this change and has no owner record at all.
++      def level(env_or_request, test_session_id)
++        env = env_or_request.respond_to?(:env) ? env_or_request.env : env_or_request
++        stored = stored_digest(test_session_id)
++        return :legacy if stored.nil?
++
++        presented_keys(env, test_session_id).each do |key|
++          return :owner if Rack::Utils.secure_compare(digest(key), stored)
++        end
++        :viewer
++      end
++
++      def owner?(env_or_request, test_session_id)
++        level(env_or_request, test_session_id) == :owner
++      end
++
++      def presented_keys(env, test_session_id)
++        keys = []
++        header = env[HEADER_ENV_KEY].to_s.strip
++        keys << header unless header.empty?
++        cookie_entries(env).each { |id, key| keys << key if id == test_session_id.to_s }
++        keys
++      end
++
++      # [[session_id, key], ...], newest first, as the browser sent them.
++      def cookie_entries(env)
++        # The __Host- cookie can only have been set over https by this host, so it is
++        # trusted whenever present (a proxy chain can make ssl? read false). The plain name
++        # counts only over http, where a __Host- cookie cannot exist.
++        request = Rack::Request.new(env)
++        cookies = request.cookies
++        raw = cookies[SECURE_COOKIE_NAME] || (request.ssl? ? nil : cookies[COOKIE_NAME])
++        raw = raw.to_s
++        raw.split(ENTRY_SEPARATOR).filter_map do |entry|
++          id, key = entry.split(':', 2)
++          [id, key] if id.present? && key.present?
++        end
++      end
++
++      # Adds the new session's key to the front of the browser's key cookie, dropping the
++      # oldest entries past the cap, and sets it on the response.
++      def remember_in_cookie(env, response, test_session_id, key)
++        entries = cookie_entries(env).reject { |id, _| id == test_session_id.to_s }
++        entries.unshift([test_session_id.to_s, key])
++        value = entries.first(MAX_COOKIE_ENTRIES).map { |id, k| "#{id}:#{k}" }.join(ENTRY_SEPARATOR)
++
++        secure = Rack::Request.new(env).ssl?
++        response.set_cookie(
++          secure ? SECURE_COOKIE_NAME : COOKIE_NAME,
++          value:,
++          path: '/',
++          max_age: COOKIE_MAX_AGE.to_s,
++          httponly: true,
++          same_site: :lax,
++          secure:
++        )
++      end
++
++      # Legacy sessions (created before owner keys existed) keep open writes by default so
++      # nobody is locked out mid-test. INFERNO_LEGACY_SESSION_WRITES=closed makes them
++      # read-only.
++      def legacy_writes_open?
++        ENV.fetch('INFERNO_LEGACY_SESSION_WRITES', 'open').strip.casecmp('closed') != 0
++      end
++
++      def write_allowed?(level)
++        level == :owner || (level == :legacy && legacy_writes_open?)
++      end
++    end
++  end
++end
+diff --git a/lib/inferno/utils/session_redaction.rb b/lib/inferno/utils/session_redaction.rb
+new file mode 100644
+index 0000000..b15a1b0
+--- /dev/null
++++ b/lib/inferno/utils/session_redaction.rb
+@@ -0,0 +1,352 @@
++require 'erb'
++require 'json'
++require 'rack'
++
++module Inferno
++  module Utils
++    # Removes credentials from session API payloads before they reach anyone who is not the
++    # session's owner. It never changes what is stored: the worker still needs the real
++    # values to run tests.
++    #
++    # Four layers, so a secret missed by one is caught by another:
++    # 1. Inputs/outputs and headers whose name, or whose declared type, marks them secret.
++    # 2. Secret fields inside JSON values and bodies (access_token, client_secret, ...).
++    # 3. The same keys in form-encoded bodies and URL query strings.
++    # 4. Every secret string collected from 1 and 2, replaced wherever else it appears.
++    #
++    # An input is secret when its type is oauth_credentials or auth_info, when it is
++    # declared with `sensitive: true`, or when its name matches SECRET_NAME_PATTERN.
++    class SessionRedaction
++      MARKER = '[REDACTED]'.freeze
++
++      # Stands in for the type of an input declared `sensitive: true`.
++      SENSITIVE_TYPE = 'sensitive'.freeze
++      CREDENTIAL_TYPES = %w[oauth_credentials auth_info].freeze
++
++      SECRET_FIELDS = %w[
++        access_token refresh_token id_token client_secret jwks password
++        client_assertion code_verifier
++      ].freeze
++
++      SECRET_NAME_PATTERN =
++        /secret|token|password|passwd|api[_-]?key|credential|header_value|auth|cookie|private[_-]?key|session/i
++
++      # Query and form parameter names are matched exactly, not by SECRET_NAME_PATTERN, which
++      # would also catch FHIR search parameters (author, authoredon, _page_token).
++      SECRET_PARAMS = (SECRET_FIELDS + %w[token api_key apikey key secret code auth_token session_token]).freeze
++
++      # Fields that identify things rather than carry values. The scrub leaves them alone, so
++      # a secret that happens to equal an id cannot blank the structure the client reads.
++      STRUCTURAL_FIELDS = %w[
++        id test_id test_group_id test_suite_id test_session_id test_run_id result result_id
++        created_at updated_at status name type
++      ].freeze
++
++      # Inputs whose *value* names a header that carries a credential (the AU kits'
++      # header_name/header_value pairs): the header with that name is redacted on recorded
++      # requests.
++      HEADER_NAME_INPUTS = %w[header_name bundle_url_header_name].freeze
++
++      # Shorter strings are too likely to collide with ordinary text ("true", a short id).
++      MIN_SCRUB_LENGTH = 8
++
++      def self.marker?(value)
++        case value
++        when String then value.include?(MARKER)
++        when Hash, Array then value.to_json.include?(MARKER)
++        else false
++        end
++      end
++
++      # Builds a redactor for one session: its stored inputs supply the secret strings to
++      # scrub, its suite's input definitions supply which names are credential-typed.
++      def self.for_session(test_session_id)
++        session_data = Inferno::Repositories::SessionData.new.get_all_from_session(test_session_id)
++        new(
++          input_types: input_types_for(test_session_id),
++          session_data: session_data.map { |d| { 'name' => d.name, 'value' => d.value } }
++        )
++      end
++
++      def self.input_types_for(test_session_id)
++        session = Inferno::Repositories::TestSessions.new.find(test_session_id)
++        suite = session&.test_suite
++        return {} if suite.nil?
++
++        suite.available_inputs(session.suite_options).values.to_h do |input|
++          [input.name.to_s.downcase, input.sensitive ? SENSITIVE_TYPE : input.type.to_s]
++        end
++      rescue StandardError => e
++        Inferno::Application['logger']&.warn("SessionRedaction: input types unavailable: #{e.class}: #{e.message}")
++        {}
++      end
++
++      attr_reader :input_types, :secrets, :secret_header_names
++
++      # input_types: { 'input_name' => 'oauth_credentials', ... }
++      # session_data: [{ 'name' => ..., 'value' => ... }, ...]
++      def initialize(input_types: {}, session_data: [])
++        @input_types = input_types.transform_keys { |k| k.to_s.downcase }
++        @secrets = []
++        @secret_header_names = []
++        session_data.each { |entry| learn_entry(entry) }
++      end
++
++      # Is the input/output/header called `name` (with declared `type`) secret?
++      def secret_name?(name, type = nil)
++        name = name.to_s.downcase
++        type = (type || input_types[name]).to_s
++        CREDENTIAL_TYPES.include?(type) || type == SENSITIVE_TYPE ||
++          name.match?(SECRET_NAME_PATTERN) ||
++          secret_header_names.include?(name)
++      end
++
++      # Redacts a parsed JSON payload (Hash/Array/scalars) from any session API route.
++      def redact(payload)
++        collect(payload)
++        scrub(redact_tree(payload))
++      end
++
++      # Redacts a JSON string, returning a JSON string. Non-JSON input is scrubbed as text.
++      def redact_json_string(json)
++        redact(JSON.parse(json)).to_json
++      rescue JSON::ParserError
++        scrub(json)
++      end
++
++      # Redacts one I/O value served raw by the results I/O route.
++      def redact_io_value(name, type, value)
++        collect_entry('name' => name, 'value' => value, 'type' => type)
++        if !secret_name?(name, type) && (parsed = parse_json_container(value))
++          collect(parsed)
++          return scrub(redact_tree(parsed)).to_json
++        end
++        redacted = redact_entry_value(name, type, value)
++        scrub(redacted.is_a?(String) ? redacted : redacted.to_json)
++      end
++
++      def secret_field?(key)
++        SECRET_FIELDS.include?(key.to_s.downcase)
++      end
++
++      # A query or form parameter: the secret fields, or any name that looks secret
++      # (token=, apikey=, api_key=, session=).
++      def secret_param?(key)
++        SECRET_PARAMS.include?(key.to_s.downcase)
++      end
++
++      # Replaces every known secret string inside strings of `payload`.
++      def scrub(payload) # rubocop:disable Metrics/CyclomaticComplexity
++        case payload
++        when String
++          scrubbed = payload
++          secrets.each { |secret| scrubbed = scrubbed.gsub(secret, MARKER) if scrubbed.include?(secret) }
++          scrubbed
++        when Hash then payload.to_h { |k, v| [k, STRUCTURAL_FIELDS.include?(k.to_s) ? v : scrub(v)] }
++        when Array then payload.map { |v| scrub(v) }
++        else payload
++        end
++      end
++
++      private
++
++      def learn_entry(entry)
++        name = entry['name'].to_s.downcase
++        value = entry['value']
++        if HEADER_NAME_INPUTS.include?(name) && value.is_a?(String) && value.strip != ''
++          @secret_header_names |= [value.strip.downcase]
++        end
++        collect_entry(entry)
++      end
++
++      # Walks a payload first to learn every secret it holds, so the scrub covers copies of
++      # a secret elsewhere in the same payload (a token in a request URL, say).
++      def collect(node) # rubocop:disable Metrics/CyclomaticComplexity
++        case node
++        when Hash
++          learn_entry(node) if name_value_entry?(node)
++          node.each do |key, value|
++            add_secret(value) if (secret_field?(key) || secret_param?(key)) && !value.is_a?(Hash) && !value.is_a?(Array)
++            collect(value)
++          end
++        when Array then node.each { |v| collect(v) }
++        when String
++          parsed = parse_json_container(node)
++          parsed ? collect(parsed) : collect_params(node)
++        end
++      end
++
++      # Secret parameters in a form body or URL (query and fragment), so their copies
++      # elsewhere are scrubbed too.
++      def collect_params(text)
++        return unless text.include?('=')
++
++        text.split(/[?#&\s]/).each do |pair|
++          key, value = pair.split('=', 2)
++          add_secret(Rack::Utils.unescape(value.to_s)) if value && secret_param?(Rack::Utils.unescape(key.to_s))
++        rescue ArgumentError
++          next
++        end
++      end
++
++      def collect_entry(entry)
++        name = entry['name']
++        value = entry['value']
++        return unless secret_name?(name, entry['type'])
++
++        parsed = structured(value)
++        if parsed.is_a?(Hash)
++          collect_fields(parsed)
++        else
++          add_secret(value.is_a?(String) ? value : value.to_json)
++        end
++      end
++
++      def collect_fields(node)
++        case node
++        when Hash
++          node.each do |key, value|
++            if secret_field?(key)
++              value.is_a?(String) ? add_secret(value) : add_secret(value.to_json)
++            end
++            collect_fields(value)
++          end
++        when Array then node.each { |v| collect_fields(v) }
++        end
++      end
++
++      def add_secret(value)
++        return unless value.is_a?(String)
++
++        candidates = [value]
++        # A "Bearer <token>" header value: the token alone also appears elsewhere.
++        candidates << value.split(/\s+/, 2).last if value.match?(/\A\S+\s+\S/)
++        candidates.each do |candidate|
++          candidate = candidate.strip
++          next if candidate.length < MIN_SCRUB_LENGTH || candidate == MARKER
++
++          # The secret as stored, inside a URL or form body, and inside a JSON string.
++          @secrets |= [candidate, Rack::Utils.escape(candidate), ERB::Util.url_encode(candidate),
++                       candidate.to_json[1..-2]].uniq
++        end
++        # Longest first, so a whole value is replaced before a substring of it.
++        @secrets.sort_by! { |s| -s.length }
++      end
++
++      def redact_tree(node) # rubocop:disable Metrics/CyclomaticComplexity
++        case node
++        when Hash
++          return redact_entry(node) if name_value_entry?(node)
++
++          node.to_h do |key, value|
++            key_s = key.to_s
++            if secret_field?(key_s) && !value.nil?
++              [key, MARKER]
++            elsif %w[request_body response_body].include?(key_s) && value.is_a?(String)
++              [key, redact_body(value)]
++            elsif key_s == 'url' && value.is_a?(String)
++              [key, redact_url(value)]
++            else
++              [key, redact_tree(value)]
++            end
++          end
++        when Array then node.map { |v| redact_tree(v) }
++        else node
++        end
++      end
++
++      def redact_entry(entry)
++        entry.to_h do |key, value|
++          if key.to_s == 'value' && entry['name'].to_s.casecmp('location').zero? && value.is_a?(String)
++            [key, redact_url(value)]
++          elsif key.to_s == 'value'
++            [key, redact_entry_value(entry['name'], entry['type'], value)]
++          else
++            [key, redact_tree(value)]
++          end
++        end
++      end
++
++      def redact_entry_value(name, type, value)
++        return value if value.nil?
++
++        if secret_name?(name, type)
++          # A credential object keeps its shape (the client parses it); anything else
++          # secret is replaced whole.
++          parsed = structured(value)
++          return MARKER unless parsed.is_a?(Hash)
++
++          redacted = redact_fields(parsed)
++          value.is_a?(String) ? redacted.to_json : redacted
++        elsif value.is_a?(String) && (parsed = parse_json_container(value))
++          # Scrubbed before serialising: to_json escapes quotes, newlines and &<>, after which
++          # a secret holding them would no longer match.
++          scrub(redact_tree(parsed)).to_json
++        else
++          redact_tree(value)
++        end
++      end
++
++      def redact_fields(node)
++        case node
++        when Hash
++          node.to_h { |k, v| [k, secret_field?(k) && !v.nil? ? MARKER : redact_fields(v)] }
++        when Array then node.map { |v| redact_fields(v) }
++        else node
++        end
++      end
++
++      def redact_body(body)
++        if (parsed = parse_json_container(body))
++          return redact_tree(parsed).to_json
++        end
++        return redact_form(body.strip) if form_encoded?(body.strip)
++
++        body
++      end
++
++      # name=value pairs joined by &; values may hold whitespace (a body with a stray
++      # newline or space still has to be redacted).
++      def form_encoded?(body)
++        body.match?(/\A[\w.%\[\]+-]+=/)
++      end
++
++      def redact_form(body)
++        body.split('&').map do |pair|
++          key, = pair.split('=', 2)
++          secret_param?(Rack::Utils.unescape(key.to_s)) ? "#{key}=#{MARKER}" : pair
++        end.join('&')
++      end
++
++      def redact_url(url)
++        # Credentials in the authority: https://user:pass@host/...
++        url = url.sub(%r{\A([a-z][a-z0-9+.-]*://)[^/@?#]+@}i, "\\1#{MARKER}@")
++        url, fragment = url.split('#', 2)
++        base, query = url.split('?', 2)
++        url = query.nil? ? base : "#{base}?#{redact_form(query)}"
++        # Implicit-flow tokens arrive in the fragment (#access_token=...).
++        fragment.nil? ? url : "#{url}##{redact_form(fragment)}"
++      end
++
++      def name_value_entry?(node)
++        node.key?('name') && node.key?('value')
++      end
++
++      def structured(value)
++        return value if value.is_a?(Hash) || value.is_a?(Array)
++        return parse_json_container(value) if value.is_a?(String)
++
++        nil
++      end
++
++      def parse_json_container(value)
++        return nil unless value.lstrip.start_with?('{', '[')
++
++        parsed = JSON.parse(value)
++        parsed.is_a?(Hash) || parsed.is_a?(Array) ? parsed : nil
++      rescue JSON::ParserError
++        nil
++      end
++    end
++  end
++end
+diff --git a/spec/requests/session_access_spec.rb b/spec/requests/session_access_spec.rb
+new file mode 100644
+index 0000000..e96a15e
+--- /dev/null
++++ b/spec/requests/session_access_spec.rb
+@@ -0,0 +1,115 @@
++require 'request_helper'
++require_relative '../../lib/inferno/apps/web/router'
++
++# Server-side session ownership: the client that created a session holds an owner key;
++# anyone else with the session ID is a viewer, who can read redacted data but not write.
++RSpec.describe 'session access control' do
++  let(:router) { Inferno::Web::Router }
++  let(:access) { Inferno::Utils::SessionAccess }
++  let(:marker) { Inferno::Utils::SessionRedaction::MARKER }
++  let(:secret) { 'planted-client-secret-0001' }
++  let(:token) { 'planted-access-token-0002' }
++  let(:test_suite_id) { 'basic' }
++  let(:test_session) { repo_create(:test_session, test_suite_id:) }
++  let!(:owner_key) { access.mint!(test_session.id) }
++  let(:test_run) { repo_create(:test_run, test_session_id: test_session.id, runnable: { test_suite_id: }) }
++
++  before do
++    session_data = Inferno::Repositories::SessionData.new
++    session_data.save(test_session_id: test_session.id, name: 'smart_credentials', type: 'oauth_credentials',
++                      value: { client_id: 'cid', client_secret: secret, access_token: token }.to_json)
++    session_data.save(test_session_id: test_session.id, name: 'input1', value: 'value1', type: 'text')
++  end
++
++  def as_owner
++    header 'X-Inferno-Session-Key', owner_key
++  end
++
++  it 'gives every controller a session access policy' do
++    controllers = ObjectSpace.each_object(Class).select do |klass|
++      klass < Hanami::Action && klass.name.to_s.start_with?('Inferno::Web::Controllers::') &&
++        klass.name != 'Inferno::Web::Controllers::Controller'
++    end
++    expect(controllers).to_not be_empty
++    expect(controllers.reject(&:session_access_policy).map(&:name)).to eq([])
++  end
++
++  it 'returns an owner key and sets an HttpOnly cookie when a session is created' do
++    post_json router.path(:api_test_sessions_create), test_suite_id: test_suite_id
++
++    expect(last_response.status).to eq(200)
++    key = parsed_body['owner_key']
++    expect(access.level({ 'HTTP_X_INFERNO_SESSION_KEY' => key }, parsed_body['id'])).to eq(:owner)
++    expect(last_response.headers['Set-Cookie']).to match(/inferno_session_keys=.*httponly/i)
++  end
++
++  it 'tells the client whether the requester owns the session' do
++    get router.path(:api_test_sessions_show, id: test_session.id)
++    expect(parsed_body['access']).to eq('viewer')
++
++    as_owner
++    get router.path(:api_test_sessions_show, id: test_session.id)
++    expect(parsed_body['access']).to eq('owner')
++  end
++
++  it 'redacts credentials in session data for a viewer only' do
++    get "/api/test_sessions/#{test_session.id}/session_data"
++    expect(last_response.body).to_not include(secret, token)
++    creds = JSON.parse(parsed_body.find { |d| d['name'] == 'smart_credentials' }['value'])
++    expect(creds).to include('client_id' => 'cid', 'client_secret' => marker, 'access_token' => marker)
++
++    as_owner
++    get "/api/test_sessions/#{test_session.id}/session_data"
++    expect(last_response.body).to include(secret, token)
++  end
++
++  it 'redacts recorded Authorization headers for a viewer' do
++    result = repo_create(:result, test_run_id: test_run.id, test_session_id: test_session.id)
++    request = repo_create(:request, result:, test_session_id: test_session.id,
++                                    headers: [{ type: 'request', name: 'Authorization', value: "Bearer #{token}" }])
++
++    get router.path(:api_requests_show, id: request.id)
++    expect(last_response.body).to_not include(token)
++    expect(parsed_body['request_headers'].first['value']).to eq(marker)
++  end
++
++  it 'refuses a viewer a test run and allows the owner' do
++    Inferno::Repositories::TestRuns.new.mark_as_done(test_run.id)
++    allow(Inferno::Jobs).to receive(:perform)
++    body = { test_session_id: test_session.id, test_suite_id:, inputs: [{ name: 'input1', value: 'x' }] }
++
++    post_json router.path(:api_test_runs_create), body
++    expect(last_response.status).to eq(403)
++
++    as_owner
++    post_json router.path(:api_test_runs_create), body
++    expect(last_response.status).to_not eq(403)
++  end
++
++  it 'refuses a session ID that is not a string' do
++    Inferno::Repositories::TestRuns.new.mark_as_done(test_run.id)
++    post_json router.path(:api_test_runs_create),
++              test_session_id: [test_session.id], test_suite_id:, inputs: [{ name: 'input1', value: 'x' }]
++    expect(last_response.status).to eq(400)
++  end
++
++  it "refuses the owner's browser when the request comes from another origin" do
++    Inferno::Repositories::TestRuns.new.mark_as_done(test_run.id)
++    as_owner
++    header 'Sec-Fetch-Site', 'same-site'
++    post_json router.path(:api_test_runs_create),
++              test_session_id: test_session.id, test_suite_id:, inputs: [{ name: 'input1', value: 'x' }]
++    expect(last_response.status).to eq(403)
++  end
++
++  it 'marks session reads no-store' do
++    get "/api/test_sessions/#{test_session.id}/session_data"
++    expect(last_response.headers['Cache-Control']).to eq('no-store')
++  end
++
++  it 'leaves a session created before owner keys writable (legacy)' do
++    legacy = repo_create(:test_session, test_suite_id:)
++    expect(access.level({}, legacy.id)).to eq(:legacy)
++    expect(access.write_allowed?(:legacy)).to be(true)
++  end
++end
+-- 
+2.54.0 (Apple Git-157)
+
