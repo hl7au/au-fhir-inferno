@@ -10,4 +10,4 @@
 #
 # Keep it a single key pinned to an immutable commit SHA tag; quality-control checks that.
 inferno:
-  imageUrl: ghcr.io/hl7au/au-fhir-inferno:572a6082604ce639805b508b8f2870852e1c8be3
+  imageUrl: ghcr.io/hl7au/au-fhir-inferno:1b1960e73570102e1a957236e587755a64f71654
